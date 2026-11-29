@@ -28,7 +28,7 @@ export default function TopBar() {
       <time className="num hidden text-[12px] sm:block" dateTime={date} title="Simulated date">{date}</time>
       <div className="flex items-center gap-1.5">
         <button className={btn} disabled={runStatus !== 'streaming'} onClick={stopRun} title="Stop early and keep what was simulated">Stop</button>
-        <button className={btn} disabled={!spec} onClick={() => spec && submitPrompt(spec.prompt)} title="Restart this scenario">Restart</button>
+        <button className={btn} disabled={!spec} onClick={() => spec && submitPrompt(spec.prompt, spec.scope?.label ?? '')} title="Restart this scenario (same place)">Restart</button>
         <button className={btn} onClick={() => setDataOpen(!dataOpen)} aria-pressed={dataOpen} title="Data sources, freshness and assumptions (/sources)">Data</button>
         <button className={btn} disabled={!runId || runStatus !== 'done' || spec?.engine === 'mock-m0'} onClick={() => runId && window.open(`/report/${runId}`, '_blank', 'noopener')} title="Full report (print to PDF) and Markdown export">Export</button>
         <button className={btn} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} aria-pressed={theme === 'dark'} title="Toggle dark mode">{theme === 'dark' ? 'Light' : 'Dark'}</button>

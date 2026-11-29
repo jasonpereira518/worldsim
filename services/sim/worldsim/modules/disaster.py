@@ -44,18 +44,19 @@ def exposure(ctx: Context, density: float) -> dict:
     lat, lon, pop, loc, c, rad = [], [], [], [], [], []
     units: dict[str, list] = {}
     for iso3, name, la, lo, area in admin1(ctx.world.path):
-        units.setdefault(iso3, []).append((la, lo, area))
+        units.setdefault(iso3, []).append((la, lo, area, name))
     for i in range(ctx.L):
         if ctx.loc_urban[i]:
             lat.append(ctx.loc_lat[i]); lon.append(ctx.loc_lon[i]); pop.append(ctx.loc_pop[i]); loc.append(i); c.append(ctx.loc_c[i])
             rad.append(math.sqrt(ctx.loc_pop[i] / (math.pi * density)))
             continue
-        us = [u for u in units.get(ctx.iso3[ctx.loc_c[i]], []) if u[2] > 0]
+        own = ctx.pop.locations[i].admin1  # set on the "Rest of <state>" location of a state-scoped run: stay inside it
+        us = [u for u in units.get(ctx.iso3[ctx.loc_c[i]], []) if u[2] > 0 and (not own or u[3] == own)]
         total = sum(u[2] for u in us)
         if not us or total <= 0:
             lat.append(ctx.loc_lat[i]); lon.append(ctx.loc_lon[i]); pop.append(ctx.loc_pop[i]); loc.append(i); c.append(ctx.loc_c[i]); rad.append(0.0)
             continue
-        for la, lo, area in us:
+        for la, lo, area, _ in us:
             lat.append(la); lon.append(lo); pop.append(ctx.loc_pop[i] * area / total); loc.append(i); c.append(ctx.loc_c[i])
             rad.append(math.sqrt(area / math.pi) * 0.7)  # spread across the province
     out = {'lat': np.array(lat), 'lon': np.array(lon), 'pop': np.array(pop), 'loc': np.array(loc), 'c': np.array(c), 'radius': np.array(rad)}

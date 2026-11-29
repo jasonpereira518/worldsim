@@ -2,8 +2,8 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { useStore, type ChatMessage } from '@/lib/store';
-import { EXAMPLES, editAssumption, loadLive, loadRun, refreshHistory, shareLink, submitPrompt } from '@/lib/runClient';
-import { basisLabel, tierOf, type Assumption, type RunListItem, type ScenarioSpec, type SimEvent, type Summary } from '@/lib/sim/types';
+import { EXAMPLES, editAssumption, loadLive, loadRun, loadScopes, refreshHistory, shareLink, submitPrompt } from '@/lib/runClient';
+import { basisLabel, tierOf, type Assumption, type Research, type RunListItem, type ScenarioSpec, type ScopeOption, type SimEvent, type Summary } from '@/lib/sim/types';
 import ScaleCard from './ScaleCard';
 import VoicesLog from './VoicesLog';
 import { fmtNum } from './format';
@@ -35,6 +35,30 @@ function Chip({ a, editable }: { a: Assumption; editable: boolean }) {
   );
 }
 
+const hostOf = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return 'source'; } };
+const isWeb = (url: string) => /^https?:\/\//i.test(url);
+const KIND: Record<ScopeOption['kind'], string> = { country: 'country', region: 'region', admin1: 'state or province' };
+
+/** The researcher's cited findings on the scoped place; each source opens in a new tab. */
+function ResearchList({ research }: { research: Research }) {
+  const findings = research.findings ?? [];
+  if (!findings.length) return <p className="mt-2 text-[11px] text-muted">Research on {research.scope}: no cited findings{research.note ? ` (${research.note})` : ''}.</p>;
+  return (
+    <details className="mt-2">
+      <summary className="cursor-pointer text-[11px]"><span className="font-medium">Research</span> <span className="text-muted">{findings.length} cited findings on {research.scope} · <span className="num">{research.searches ?? 0}</span> web searches · <span className="num">{research.retrieved}</span></span></summary>
+      <ul className="mt-1 space-y-1">
+        {findings.map((f) => (
+          <li key={f.id} className="text-[11px] leading-snug">
+            <span className="num text-[10px] text-muted">{f.id}</span> {f.claim}{' '}
+            {f.sources.filter((s) => isWeb(s.url)).map((s) => <a key={s.url} className="text-muted underline" href={s.url} target="_blank" rel="noopener noreferrer nofollow" title={`"${s.quote}" (${s.title})`}>{hostOf(s.url)}</a>)}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1 text-[10px] text-muted">Agents may cite these when placing values inside the model&apos;s ranges; those values stay marked AI · unverified.</p>
+    </details>
+  );
+}
+
 function SpecCard({ spec, runId }: { spec: ScenarioSpec; runId?: string }) {
   const current = useStore((s) => s.runId);
   const report = useStore((s) => s.report);
@@ -51,6 +75,7 @@ function SpecCard({ spec, runId }: { spec: ScenarioSpec; runId?: string }) {
         <span className="text-[11px] text-muted">{spec.module ?? 'mock'} module · {spec.confidence} confidence · {spec.engine}{spec.parser ? ` · parsed by ${spec.parser}` : ''}</span>
       </div>
       <dl className="grid grid-cols-[72px_1fr] gap-x-2 gap-y-0.5">
+        <dt className="text-muted">Scope</dt><dd>{spec.scope ? `${spec.scope.label} (${KIND[spec.scope.kind]}${spec.scope.iso3.length > 1 ? `, ${spec.scope.iso3.length} countries` : ''})` : 'whole world'}</dd>
         <dt className="text-muted">Origin</dt><dd>{spec.origin ? `${spec.origin.name}${spec.origin.country ? `, ${spec.origin.country}` : ''}` : 'global'}{spec.global && spec.origin ? ' (seeded globally)' : ''}</dd>
         <dt className="text-muted">Start</dt><dd className="num">{spec.start_date}</dd>
         <dt className="text-muted">Horizon</dt><dd className="num">{spec.horizon_days} days · {spec.step_days}-day steps</dd>
@@ -59,6 +84,7 @@ function SpecCard({ spec, runId }: { spec: ScenarioSpec; runId?: string }) {
         <dt className="text-muted">Mechanisms</dt><dd>{spec.mechanisms.join(' → ')}</dd>
         {!!spec.interventions?.length && (<><dt className="text-muted">Changes</dt><dd>{spec.interventions.map((i) => `${i.kind.replace('_', ' ')} day ${i.day}${i.value != null ? ` (${i.value > 0 ? '+' : ''}${i.value})` : ''}`).join('; ')}</dd></>)}
       </dl>
+      {spec.research && <ResearchList research={spec.research} />}
       <div className="mt-2 flex flex-wrap gap-1">
         {spec.assumptions.map((a) => <Chip key={a.id} a={a} editable={isCurrent && !readOnly} />)}
         {more && extra.map((a) => <Chip key={a.id} a={a} editable={isCurrent && !readOnly} />)}
@@ -106,7 +132,7 @@ function SummaryCard({ summary }: { summary: Summary }) {
   );
 }
 
-const ROLE_LABEL: Record<string, string> = { calibrator: 'Calibrator', actors: 'Actors', replan: 'Actors, re-plan', crowds: 'Crowds', critic: 'Critic' };
+const ROLE_LABEL: Record<string, string> = { research: 'Researcher', calibrator: 'Calibrator', actors: 'Actors', replan: 'Actors, re-plan', crowds: 'Crowds', critic: 'Critic' };
 
 /** The AI roles that shaped the run being shown: status, what each changed, and cost. */
 function AgentRoster({ runId }: { runId?: string }) {
@@ -236,6 +262,10 @@ export default function ChatPanel() {
   const summary = useStore((s) => s.summary);
   const readOnly = useStore((s) => s.readOnly);
   const [input, setInput] = useState('');
+  const [scopes, setScopes] = useState<ScopeOption[]>([]);
+  const where = useStore((s) => s.scope);
+  const setWhere = useStore((s) => s.setScope);
+  useEffect(() => { void loadScopes().then(setScopes); }, []);
   const listRef = useRef<HTMLDivElement>(null);
   const moments = events.filter((e) => e.t <= playhead);
   const atEnd = frames.length > 0 && playhead >= frames.length - 1 && runStatus === 'done';
@@ -283,11 +313,24 @@ export default function ChatPanel() {
           </div>
           <div className="sr-only" aria-live="polite">{progress?.label} {moments[moments.length - 1]?.title}</div>
           {!readOnly && (
-            <form className="flex shrink-0 gap-2 border-t border-line p-2" onSubmit={(e) => { e.preventDefault(); const v = input; setInput(''); void submitPrompt(v); }}>
-              <input className="min-w-0 flex-1 rounded-full border border-line bg-bg px-3 py-1.5 text-[13px] placeholder:text-muted" aria-label="Message" autoComplete="off" value={input} disabled={busy}
-                placeholder={runStatus === 'awaiting_answer' ? 'Answer the question…' : spec ? 'Ask "what if…", "explain…", or describe a new event' : 'Describe an event…'} onChange={(e) => setInput(e.target.value)} />
-              <button className="rounded-full bg-ink px-3 py-1.5 text-[12px] text-bg disabled:opacity-40" disabled={busy || !input.trim()}>Send</button>
-            </form>
+            <div className="shrink-0 border-t border-line p-2">
+              {scopes.length > 0 && (
+                // native combobox: type to filter ~3,800 countries, regions and states; empty means the whole world
+                <div className="mb-1.5 flex items-center gap-2 text-[11px]">
+                  <label htmlFor="where" className="text-muted">Where</label>
+                  <input id="where" list="scope-options" autoComplete="off" value={where} onChange={(e) => setWhere(e.target.value)} placeholder="Whole world"
+                    title="Limit new runs to a country, region or state. Only that place is simulated, and the agents research it first."
+                    className="min-w-0 flex-1 rounded-full border border-line bg-bg px-2.5 py-0.5 text-[12px] placeholder:text-muted" />
+                  {where && <button type="button" className="text-muted underline" onClick={() => setWhere('')}>Whole world</button>}
+                  <datalist id="scope-options">{scopes.map((o) => <option key={o.label} value={o.label}>{KIND[o.kind]}</option>)}</datalist>
+                </div>
+              )}
+              <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); const v = input; setInput(''); void submitPrompt(v); }}>
+                <input className="min-w-0 flex-1 rounded-full border border-line bg-bg px-3 py-1.5 text-[13px] placeholder:text-muted" aria-label="Message" autoComplete="off" value={input} disabled={busy}
+                  placeholder={runStatus === 'awaiting_answer' ? 'Answer the question…' : spec ? 'Ask "what if…", "explain…", or describe a new event' : 'Describe an event…'} onChange={(e) => setInput(e.target.value)} />
+                <button className="rounded-full bg-ink px-3 py-1.5 text-[12px] text-bg disabled:opacity-40" disabled={busy || !input.trim()}>Send</button>
+              </form>
+            </div>
           )}
         </>
       )}

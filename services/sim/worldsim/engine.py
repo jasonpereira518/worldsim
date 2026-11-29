@@ -28,9 +28,35 @@ VOICE_WORKERS = 8
 STATUS_WEIGHT = np.array([0, 0.6, 1.0, 1.25, 1.1, 1.25, 1.15])
 
 
-@lru_cache(maxsize=2)
-def population_for(snapshot_id: str) -> Population:
-    return build_population(world())
+@lru_cache(maxsize=8)
+def population_for(snapshot_id: str, key: tuple | None = None) -> Population:
+    return scoped_population(world(), key)
+
+
+def scope_key(spec: ScenarioSpec, contained: bool) -> tuple | None:
+    """(countries, admin-1 id) a contained module simulates, or None for the whole world."""
+    s = spec.scope
+    return (tuple(s.iso3), s.admin1_id) if s is not None and contained else None
+
+
+def scoped_population(w: World, key: tuple | None) -> Population:
+    if key is None:
+        return build_population(w)
+    from .world import admin1_units
+    iso3, unit_id = key
+    return build_population(w, only=set(iso3), area=admin1_units(w.path).get(unit_id) if unit_id else None)
+
+
+def outside_of(w: World, full: Population, keep: set[str]) -> dict:
+    """The whole-world countries a scoped run leaves out, as gravity masses (Context.outside)."""
+    pop: dict[str, float] = {}
+    for loc in full.locations:
+        if loc.iso3 not in keep:
+            pop[loc.iso3] = pop.get(loc.iso3, 0.0) + loc.pop
+    iso, c = sorted(pop), w.countries
+    gdp = [c[i].get('gdp_per_capita_usd') for i in iso]
+    return {'pop': np.array([pop[i] for i in iso]), 'lat': np.array([c[i].lat for i in iso]), 'lon': np.array([c[i].lon for i in iso]),
+            'gdp_pc': np.array([np.nan if g is None else g for g in gdp], dtype=float)}
 
 
 @dataclass
@@ -68,16 +94,29 @@ def prepare(config: RunConfig, overrides: dict[str, float] | None = None, w: Wor
         from .modules.launch import Launch
         start, lead = Launch.prepare(spec)
         spec.start_date = start
-    pop = population_for(w.snapshot_id) if w is world() else build_population(w)
+    mod = modules.get(spec.module)
+    key, cached = scope_key(spec, mod.contained), w is world()
+    pop = population_for(w.snapshot_id, key) if cached else scoped_population(w, key)
+    outside = None
+    if key is not None:  # contained: only the scope is simulated; the rest of the world stays in the gravity shares
+        outside = outside_of(w, population_for(w.snapshot_id) if cached else build_population(w), set(key[0]))
     companies = find_companies(spec.prompt, w)
     inst = build_institutions(w, spec, companies)
-    ctx = Context(w, pop, spec, inst)
+    if key is not None:
+        inst = [i for i in inst if i.iso3 in key[0]]
+    ctx = Context(w, pop, spec, inst, outside)
+    if key is not None and key[1]:  # a state: "national" reach means a quarter of the whole country, not of the state
+        national = w.countries[key[0][0]].population if key[0][0] in w.countries else None
+        ctx.reach_pop = np.array([national or ctx.c_pop[0]], dtype=float)
+    if spec.scope is not None and not mod.contained:  # the world is simulated; the place is what is shown
+        shown = set(spec.scope.iso3)
+        ctx.p_visible = np.array([p.iso3 in shown for p in pop.people], bool)
+        ctx.i_visible = np.array([i.iso3 in shown for i in inst], bool)
     if spec.module == 'launch':
         ctx.launch_lead_weeks = lead
     for i in inst:
         from .world import haversine_km
         i.loc = int(np.argmin(haversine_km(i.lat, i.lon, ctx.loc_lat, ctx.loc_lon)))
-    mod = modules.get(spec.module)
     overrides = dict(overrides or {})
     for a in spec.assumptions:  # user-edited numeric assumptions fix the matching prior
         if a.origin == 'user' and isinstance(a.value, (int, float)):
@@ -136,6 +175,12 @@ def persona_models(ctx: Context) -> list[Persona]:
                            context={'country_profile_ref': i.iso3, 'relevant_companies': [i.company_id] if i.company_id else [],
                                     'local_conditions': [f'{i.role.replace("_", " ")} persona']}, voice=i.voice))
     return out
+
+
+def shown_personas(run: Run) -> list[Persona]:
+    """The personas the client receives: all of them, or in a scoped trade run only those inside the scope."""
+    vis = np.concatenate([run.ctx.p_visible, run.ctx.i_visible])
+    return [p for p, v in zip(run.personas, vis) if v]
 
 
 def sample_params(priors: list[Prior], rng: np.random.Generator) -> dict[str, float]:
@@ -206,13 +251,13 @@ def frames(run: Run):
     for t in range(ctx.steps + 1):
         date = add_days(spec.start_date, t * ctx.dt)
         ps, pm = tr.p_status[t], tr.p_metric[t]
-        changed = np.flatnonzero(ps != prev_p)
+        changed = np.flatnonzero((ps != prev_p) & ctx.p_visible)
         deltas = [Delta(id=run.personas[k].id, status=STATUS_NAMES[ps[k]], metric=round(float(pm[k]), 3)) for k in changed]
-        ichanged = np.flatnonzero(tr.i_status[t] != prev_i)
+        ichanged = np.flatnonzero((tr.i_status[t] != prev_i) & ctx.i_visible)
         for j in ichanged:
             deltas.append(Delta(id=ctx.institutions[j].id, status=STATUS_NAMES[tr.i_status[t, j]], metric=round(float(tr.i_metric[t, j]), 3)))
         # choose bubbles: most important changes this step
-        grew = np.flatnonzero((ps > 0) & (pm >= 2 * np.maximum(spoken, 1e-6)) & (pm > 0) & (spoken > 0))
+        grew = np.flatnonzero((ps > 0) & (pm >= 2 * np.maximum(spoken, 1e-6)) & (pm > 0) & (spoken > 0) & ctx.p_visible)
         cand = np.union1d(changed[ps[changed] > 0], grew)
         items, payload, inst_ids = [], {}, set()
         if len(cand):
@@ -346,7 +391,10 @@ def counterfactuals(run: Run) -> list[dict]:
 def summary(run: Run) -> Summary:
     mod, ens = run.module, run.ensemble
     metrics = []
+    scope = run.config.spec.scope
     for key, name, unit in mod.outcome_spec:
+        if scope is not None and mod.contained:  # a contained run's totals are the place's, not the world's
+            name = name.replace('(world)', f'({scope.label})')
         vals = np.array([tr.outcomes.get(key, np.nan) for tr in ens], dtype=float)
         vals = vals[np.isfinite(vals)]
         if not len(vals):

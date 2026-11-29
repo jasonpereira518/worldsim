@@ -34,6 +34,12 @@ class Evidence:
     def __init__(self, world, spec=None, priors=None):
         self.world, self.spec, self.priors = world, spec, list(priors or [])
         self.seen: dict[str, dict] = {}
+        # the researcher's cited findings about a scoped place are evidence every role may cite (web:<n>); the text
+        # carries the cited passages, so a number taken from one passes the numbers check
+        research = getattr(spec, 'research', None)
+        for f in (research.findings if research else []):
+            self.seen[f.id] = {'id': f.id, 'title': f.claim[:120], 'value': None, 'unit': '', 'year': None,
+                               'source': f.sources[0].url if f.sources else 'web', 'text': ' '.join(s.quote for s in f.sources)}
 
     def _add(self, items: list[dict], note: str | None = None) -> dict:
         for it in items:

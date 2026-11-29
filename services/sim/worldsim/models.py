@@ -157,6 +157,38 @@ class CrowdStance(BaseModel):
     evidence: list[str] = Field(default_factory=list)
 
 
+class Scope(BaseModel):
+    """Where a run is contained: its countries and, for a state or province, its one admin-1 unit. Personas exist only
+    there and nothing outside is simulated (trade keeps the two named parties; see engine.scope_countries)."""
+    kind: Literal['country', 'region', 'admin1']
+    label: str
+    iso3: list[str]
+    admin1_id: str | None = None  # Natural Earth admin-1 id (ISO 3166-2 codes are not unique there)
+
+
+class ResearchSource(BaseModel):
+    url: str
+    title: str
+    quote: str  # the passage the API cited (cited_text), not the model's paraphrase
+
+
+class ResearchFinding(BaseModel):
+    """One claim about the scoped place, kept only with a web citation; every agent role can cite its id."""
+    id: str  # 'web:<n>'
+    claim: str
+    sources: list[ResearchSource]
+
+
+class Research(BaseModel):
+    """The researcher's cited findings about the scope, saved in the spec so replays and branches make no call."""
+    scope: str
+    retrieved: str  # ISO date of the searches
+    model: str
+    searches: int = 0
+    findings: list[ResearchFinding] = Field(default_factory=list)
+    note: str = ''  # why there are no findings, when there are none
+
+
 class ScenarioSpec(BaseModel):
     title: str
     prompt: str
@@ -180,6 +212,8 @@ class ScenarioSpec(BaseModel):
     scale: ScaleHypothesis | None = None
     policies: list[Policy] = Field(default_factory=list)
     behavior: list[CrowdStance] = Field(default_factory=list)
+    scope: Scope | None = None
+    research: Research | None = None
 
     model_config = {'populate_by_name': True}
 

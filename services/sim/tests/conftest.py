@@ -44,7 +44,23 @@ def _write(con, name, ddl, rows):
 P = 'source VARCHAR, as_of DATE, license VARCHAR, retrieved TIMESTAMP, confidence VARCHAR'
 con = duckdb.connect()
 _write(con, 'countries', f'iso3 VARCHAR, name VARCHAR, centroid_lat DOUBLE, centroid_lon DOUBLE, label_lat DOUBLE, label_lon DOUBLE, ne_type VARCHAR, continent VARCHAR, subregion VARCHAR, {P}',
-       [dict(iso3=c[0], name=c[1], centroid_lat=c[2], centroid_lon=c[3], label_lat=c[2], label_lon=c[3], ne_type='Sovereign country', continent='', subregion='', **PROV) for c in C])
+       [dict(iso3=c[0], name=c[1], centroid_lat=c[2], centroid_lon=c[3], label_lat=c[2], label_lon=c[3], ne_type='Sovereign country', continent='',
+             subregion='South-Eastern Asia' if c[0] in ('VNM', 'THA') else '', **PROV) for c in C])
+# Two US states for scoped runs (far from every golden scenario): California with a coarse outline and a population
+# figure, Nevada without one (a scope there is refused).
+CA = [[-124.4, 42.0], [-120.0, 42.0], [-120.0, 39.0], [-114.63, 35.0], [-114.6, 32.7], [-117.13, 32.53], [-120.6, 34.5], [-124.4, 40.4], [-124.4, 42.0]]
+NV = [[-120.0, 42.0], [-114.0, 42.0], [-114.0, 35.5], [-114.63, 35.0], [-120.0, 39.0], [-120.0, 42.0]]
+_write(con, 'admin1', f'id BIGINT, iso3 VARCHAR, name VARCHAR, type VARCHAR, iso_3166_2 VARCHAR, lat DOUBLE, lon DOUBLE, geometry VARCHAR, {P}',
+       [dict(id=i, iso3='USA', name=n, type='State', iso_3166_2=code, lat=la, lon=lo, geometry=json.dumps({'type': 'Polygon', 'coordinates': [ring]}), **PROV)
+        for i, n, code, la, lo, ring in [(1159308415, 'California', 'US-CA', 36.75, -119.59, CA), (1159308419, 'Nevada', 'US-NV', 39.3, -116.6, NV),
+                                         # two units with one name (like Zagreb city and county): labels must tell them apart
+                                         (91, 'Twin', 'US-T1', 64.1, -150.1, [[-150.2, 64.0], [-150.0, 64.0], [-150.0, 64.2], [-150.2, 64.0]]),
+                                         (92, 'Twin', 'US-T2', 65.1, -150.1, [[-150.2, 65.0], [-150.0, 65.0], [-150.0, 65.2], [-150.2, 65.0]])]])
+_write(con, 'admin1_population', f'iso_3166_2 VARCHAR, qid VARCHAR, population DOUBLE, year INTEGER, missing_reason VARCHAR, {P}',
+       [dict(iso_3166_2='US-CA', qid='Q99', population=39.0e6, year=2024, missing_reason=None, **PROV),
+        dict(iso_3166_2='US-NV', qid='Q1227', population=None, year=None, missing_reason='no population statement', **PROV),
+        dict(iso_3166_2='US-T1', qid='Q1', population=1000.0, year=2024, missing_reason=None, **PROV),
+        dict(iso_3166_2='US-T2', qid='Q2', population=2000.0, year=2024, missing_reason=None, **PROV)])
 _write(con, 'country_groups', f'iso3 VARCHAR, scheme VARCHAR, code VARCHAR, label VARCHAR, {P}',
        [dict(iso3=c[0], scheme='wb_income', code=c[4][:3].upper(), label=c[4], **PROV) for c in C])
 KEYS = ['population', 'urban_pct', 'gdp_per_capita_usd', 'gini', 'internet_users_pct', 'hospital_beds_per1000', 'physicians_per1000', 'age_0_14_pct', 'age_65_plus_pct']

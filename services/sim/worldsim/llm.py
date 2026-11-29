@@ -37,11 +37,15 @@ def prompt(name: str) -> str:
     return (PROMPTS / f'{name}.md').read_text()
 
 
+SEARCH_USD = 0.01  # web search: $10 per 1,000 searches on the Claude API (web fetch bills tokens only)
+
+
 def cost(model: str, usage) -> float:
     pin, pout, pcache = PRICES.get(model, (4.0, 20.0, 0.20))
     g = lambda k: getattr(usage, k, 0) or 0
+    searches = getattr(getattr(usage, 'server_tool_use', None), 'web_search_requests', 0) or 0
     return (g('input_tokens') * pin + g('output_tokens') * pout + g('cache_read_input_tokens') * pcache
-            + g('cache_creation_input_tokens') * pin * 1.25) / 1e6
+            + g('cache_creation_input_tokens') * pin * 1.25) / 1e6 + searches * SEARCH_USD
 
 
 _RESERVE = threading.Lock()  # check-and-reserve across a budget and its parents in one step
@@ -202,6 +206,72 @@ def agent(system: str, user: str, schema: dict, tools: list[dict] | None = None,
             _cache_put(key, {'_out': out, '_tool_calls': calls} if fns else out)
         return out
     return None
+
+
+def _cited(resp) -> list[dict]:
+    """Text blocks with the sources the API attached: web search citations carry their URL; a web fetch citation points
+    at the fetched document by index, whose URL is on its web_fetch_tool_result."""
+    fetched = [b.content.url for b in resp.content if b.type == 'web_fetch_tool_result' and getattr(b.content, 'type', '') == 'web_fetch_result']
+    out = []
+    for b in resp.content:
+        if b.type != 'text':
+            continue
+        cites = []
+        for c in getattr(b, 'citations', None) or []:
+            url = getattr(c, 'url', None)
+            if url is None and getattr(c, 'type', '') == 'char_location' and 0 <= getattr(c, 'document_index', -1) < len(fetched):
+                url = fetched[c.document_index]
+            if url:
+                cites.append({'url': url, 'title': getattr(c, 'title', None) or getattr(c, 'document_title', None) or '', 'cited_text': c.cited_text or ''})
+        out.append({'text': b.text, 'citations': cites})
+    return out
+
+
+def research(system: str, user: str, *, model: str = MAIN_MODEL, effort: str = 'medium', budget: Budget | None = None,
+             max_searches: int = 5, max_fetches: int = 3, max_tokens: int = 16000, log_fn: Callable[[dict], None] | None = None) -> dict | None:
+    """One web-research request with Anthropic's server-side web search and web fetch. The answer is plain text with the
+    citations the API attaches: no output_config.format, because structured outputs reject citations and the API's own
+    citations are what tie a claim to its source. A paused turn (pause_turn) is resumed by sending the paused assistant
+    message back unchanged, at most three times. Returns {'blocks': [{'text', 'citations': [{url, title, cited_text}]}],
+    'searches': n}, cached on disk like `agent`; None when disabled, over budget, refused or failed.
+
+    The basic tool versions, not the _20260209 ones: those filter results in code execution, and text written from code
+    output carries no citations (a live run on 2026-11-28 returned 6 searches' worth of findings with URLs only inline)."""
+    if not enabled():
+        return None
+    tools = [{'type': 'web_search_20250305', 'name': 'web_search', 'max_uses': max_searches},
+             {'type': 'web_fetch_20250910', 'name': 'web_fetch', 'max_uses': max_fetches, 'citations': {'enabled': True}, 'max_content_tokens': 20000}]
+    key = hashlib.sha256(json.dumps(['research', model, system, user, effort, tools], sort_keys=True).encode()).hexdigest()[:32]
+    hit = _cache_get(key)
+    if hit is not None:
+        if budget:
+            budget.cache_hits += 1
+        return hit
+    messages: list[dict] = [{'role': 'user', 'content': user}]
+    blocks, searches = [], 0
+    for turn in range(4):
+        if budget and not budget.allow():
+            return None
+        resp = _create(model, dict(model=model, max_tokens=max_tokens, system=system, messages=messages, tools=tools,
+                                   output_config={'effort': effort}), budget)
+        if resp is None:
+            return None
+        if budget:
+            budget.record(model, resp.usage)
+        searches += getattr(getattr(resp.usage, 'server_tool_use', None), 'web_search_requests', 0) or 0
+        if log_fn:
+            log_fn({'turn': turn, 'model': model, 'stop': resp.stop_reason, 'usd': round(cost(model, resp.usage), 5)})
+        if resp.stop_reason == 'refusal':
+            if budget:
+                budget.refusals += 1
+            return None
+        blocks += ([{'text': '\n', 'citations': []}] if blocks else []) + _cited(resp)  # a resumed turn starts a new line
+        if resp.stop_reason != 'pause_turn':
+            break
+        messages = messages + [{'role': 'assistant', 'content': resp.content}]
+    out = {'blocks': blocks, 'searches': searches}
+    _cache_put(key, out)
+    return out
 
 
 def structured(system: str, user: str, schema: dict, *, model: str = MAIN_MODEL, budget: Budget | None = None,

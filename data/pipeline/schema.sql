@@ -81,6 +81,18 @@ CREATE TABLE admin1 (
   confidence VARCHAR NOT NULL CHECK (confidence IN ('high', 'medium', 'low'))
 );
 
+-- Population of the Wikidata item carrying each admin-1 unit's ISO 3166-2 code; missing values say why.
+CREATE TABLE admin1_population (
+  iso_3166_2     VARCHAR PRIMARY KEY CHECK (regexp_full_match(iso_3166_2, '[A-Z]{2}-[A-Z0-9]{1,3}')),
+  qid            VARCHAR CHECK (qid IS NULL OR regexp_full_match(qid, 'Q[0-9]+')),
+  population     DOUBLE CHECK (population IS NULL OR population >= 0),
+  year           INTEGER CHECK (year IS NULL OR year BETWEEN 1800 AND 2100),
+  missing_reason VARCHAR,
+  source VARCHAR NOT NULL, as_of DATE NOT NULL, license VARCHAR NOT NULL, retrieved TIMESTAMP NOT NULL,
+  confidence VARCHAR NOT NULL CHECK (confidence IN ('high', 'medium', 'low')),
+  CHECK (population IS NOT NULL OR missing_reason IS NOT NULL)
+);
+
 CREATE TABLE companies (
   id              VARCHAR PRIMARY KEY CHECK (regexp_full_match(id, '[a-z0-9-]+')),
   qid             VARCHAR NOT NULL UNIQUE,

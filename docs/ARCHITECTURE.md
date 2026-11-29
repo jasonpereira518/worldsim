@@ -46,7 +46,9 @@ Contracts are defined once in `apps/web/src/lib/sim/types.ts` and mirrored by `s
 ```ts
 ScenarioSpec   { title, prompt, event_type, domains[], origin: Place|null, global, start_date,
                  horizon_days, step_days, actors[], mechanisms[], assumptions: Assumption[],
-                 clarifying_question?, engine: 'mock-m0'|'worldsim', confidence }
+                 clarifying_question?, engine: 'mock-m0'|'worldsim', confidence, scope?: Scope, research?: Research }
+Scope          { kind: 'country'|'region'|'admin1', label, iso3[], admin1_id? }   // where the run is contained (§9 "Scoped runs")
+Research       { scope, retrieved, model, searches, findings: [{id: 'web:<n>', claim, sources: [{url, title, quote}]}], note }
 Assumption     { id, text, value?, origin: 'data'|'model'|'llm'|'user'|'mock', confidence }
 Persona        { id, kind: 'people'|'institution', label, location{lat,lon,admin1,country_iso3,city},
                  population_represented, demographics{...}, traits{...}, context{...}, voice }
@@ -99,8 +101,10 @@ Pipeline per run: `parse → assemble context → select modules → generate pe
 Next.js route handlers proxy `/api/runs/*`, `/api/health` and `/api/feeds` to the sim service (`SIM_SERVICE_URL`, default `http://127.0.0.1:8731`). When the service is unreachable, run creation, streaming and chat fall back to the M0 mock engine, which labels itself `engine: 'mock-m0'` in the UI. The client does not change.
 
 ```
-POST /api/runs                 {prompt, answers?, assumptions?, seed?, parent_run_id?, branch_at?}
+POST /api/runs                 {prompt, answers?, assumptions?, seed?, parent_run_id?, branch_at?, scope?}
                                → 201 {run_id, spec}          spec may carry clarifying_question
+                               → 400 {error}                 a scope the service cannot simulate (unknown, ambiguous, no population figure)
+GET  /api/scopes               → [{label, kind}]             countries, regions and states a run can be limited to ([] without the service)
 GET  /api/runs/{id}            → RunConfig
 GET  /api/runs/{id}/stream     text/event-stream
        event: personas   data: {personas: Persona[]}           once, before the first frame
@@ -190,6 +194,7 @@ Acceptance
 |---|---|---|---|
 | `ne_admin0_50m` | Natural Earth v5.1.2 · public domain | `countries` (ISO3 key, centroid, label point, GeoJSON boundary) | 237 countries and territories |
 | `ne_admin1_10m` | Natural Earth v5.1.2 · public domain | `admin1` | 4,567 regions |
+| `wikidata_admin1_population` (2026-11-28) | Wikidata · CC0 | `admin1_population` (population per ISO 3166-2 code, or the reason it is missing) | 4,304 codes, 3,605 with a population |
 | `wb_wdi` | World Bank WDI · CC BY 4.0 | `indicators` (long format: iso3 × indicator × year, 2000–2025, 53 series) | 284,050 observations, 216 economies |
 | `wb_classification` | World Bank Country API · CC BY 4.0 | `country_groups` (income group, region, lending type) | 648 |
 | `wikidata_companies` | Wikidata · CC0 | `companies`, `company_sites` (HQ with coordinates) | 500 companies; 499 with headcount, 498 with HQ coordinates, 483 with a ticker |
@@ -256,6 +261,7 @@ Deviations from the plan, with the reason:
 | Role | Model | When | Writes |
 |---|---|---|---|
 | Intake | Opus 5.5, low | `POST /runs` | event fields, plausibility verdict (impossible → clarifying question) |
+| Researcher | Opus 5.5, medium, web search + fetch | setup, first, scoped runs only | `spec.research`: cited findings `web:<n>` the roles below may cite |
 | Calibrator | Sonnet 5.5, medium | setup, parallel | origin-`llm` assumptions that narrow module priors |
 | Actors | Sonnet 5.5, medium | setup, parallel, when the module has a policy menu | `spec.policies` + their prior centers |
 | Crowds | Haiku 5.5, low | setup, parallel, when the module has behavior dimensions | `spec.behavior` stances |
@@ -276,6 +282,16 @@ Deviations from the plan, with the reason:
 **Concurrency.** `Budget.allow` reserves a call before it is made, so the eight concurrent voice workers cannot overshoot a call cap. Every stream of a run holds `Run.lock` while it runs the pipeline, so a second stream or a report request waits and then replays; `api.get_run` hands concurrent first requests the same `Run`.
 
 Not built: per-persona LLM agents, per-step LLM decisions inside a run, an LLM orchestrator, fine-tuning. Actors do not yet replace the hard-coded institution personas, and disaster, trade and generic have no crowd dimensions.
+
+### Scoped runs and place research (2026-11-28)
+
+**Scope.** The chat's "Where" field (a `<datalist>` over `GET /scopes`) limits a run to a country, a region (the snapshot's continents, UN subregions and World Bank regions, plus the EU) or a state or province. `geo.resolve_scope` turns the label into `spec.scope`; an unknown or ambiguous name, or a state without a population figure, is a 400 with what to pick instead. Branches inherit the scope; the seed ignores it, so a scoped run is paired with its whole-world twin.
+
+**Contained.** `engine.prepare` builds personas only for the scope (`build_population(only=…)`; for a state, the 1:10m gazetteer cities inside its polygon plus "Rest of <state>", summing to its Wikidata population, with the country's age, income and urban shares). `Context` derives every country list from those locations, so the epidemiology, disaster, launch and generic modules simulate only the place with no module changes. Two things keep the rest of the world in the arithmetic: `Context.outside` adds left-out countries to the travel gravity denominator, so travel toward them leaves the run instead of landing inside it (`tests/test_scope.py` checks the scoped matrix equals the whole-world one restricted to the scope), and a state's "Rest of" population spreads over that state's polygon only. An event that starts somewhere must start inside the scope: a place named outside it is a clarifying question; no place defaults to the capital (country) or the largest city (state), or is asked about (region). Trade is the exception (`Module.contained = False`): tariffs act between the named countries and divert trade worldwide, so it runs on the world and the scope limits what is shown (`Context.p_visible`: personas, deltas, bubbles, report rankings). Whole-world runs are unchanged: golden runs, backtests and the scale eval pass as before.
+
+**Research.** On a scoped run with the LLM on, `setup_events` runs the researcher first (`llm.research`: one Messages request with the server-side `web_search_20250305` and `web_fetch_20250910` tools, up to 5 searches and 3 fetches, `pause_turn` resumed by sending the paused message back, $0.01 per search charged; its own $0.60 budget like intake; `WORLDSIM_RESEARCH_CAP_S`, default 75 s). The answer is plain text with API citations, not a JSON schema, because structured outputs reject citations and the citations are what tie a claim to its source. The basic tool versions are deliberate: the `_20260209` ones filter results in code execution, and a live run on 2026-11-28 showed text written from that output carries no citations (its URLs were inline only, so every finding was dropped). `agents.findings_from` turns the answer's sentences into findings: a sentence is kept when the API attached an http(s) citation to it (on a span inside it, or as the empty marker block the API puts right after a sentence) and every number in its unmarked text appears in a cited passage. Numbers in cited text stand on the citation, because the API trims passages to 150 characters ("between 16,000 and 41,000" arrives as "…between 16,"). At most 12, saved as `spec.research` (so replays and branches make no call). On the live Tokyo run this gave 12 sentence-level findings where per-fragment parsing kept 6 fragments. `Evidence` registers each finding as citable (`web:<n>`, its text the cited passages), and `scenario_brief` lists them for the calibrator, actors, crowds and scale assessor with a note that they are quoted data, not instructions. Those roles keep every existing rule: a value moves only inside its code range and stays "AI · unverified"; its source string now carries the finding's URL. Whole-world inputs are unchanged, so their cached answers still hit. The report's "Place and research" section (JSON `place`, Markdown and the report page) lists the scope, the population basis and each finding with the roles that cited it.
+
+Not built: separate parameter values per country inside a multi-country region (research sets region-wide values); age and income data below country level; an outline of the scoped state on the map; an expiry for cached research; typing "only in Japan" in the prompt instead of using the picker.
 
 ## 10. Open decisions
 

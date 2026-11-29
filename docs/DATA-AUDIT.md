@@ -18,7 +18,7 @@ Tiers used below:
 
 | | Verified (G, P) | Fit or Partial | Guess | Total |
 |---|---|---|---|---|
-| Datasets | 4 | – | 5 | 9 |
+| Datasets | 4 | – | 6 | 10 |
 | Model priors | 9 | 6 | 47 | 62 |
 | Model constants | 2 | – | 4 | 6 |
 | Analogs (past events) | 17 | – | 2 | 19 |
@@ -36,8 +36,9 @@ Three quarters of the model priors are guesses. Most carry wide ranges and low c
 | Admin-0 countries, 1:50m | Natural Earth | Guess | Country keys, boundaries, centroids | Community cartography (public domain). Geometry is fine in practice; it is still not a qualifying source |
 | Admin-1 provinces, 1:10m | Natural Earth | Guess | Province areas: rural population spread, quake exposure | Same |
 | Populated places, 1:50m | Natural Earth | Guess | **Persona placement and city populations** (`pop_max`, a metro estimate circa 2015); quake exposure discs | The highest-impact unverified input: city sizes drive where people are and who shakes |
-| Populated places, 1:10m (gazetteer) | Natural Earth | Guess | Place lookup only | Coordinates only; low impact |
+| Populated places, 1:10m (gazetteer) | Natural Earth | Guess | Place lookup; persona cities of a state-scoped run | `pop_max` sets city sizes only when a run is limited to a state or province (1:50m has too few cities there) |
 | Company profiles | Wikidata | Guess | Company selection, sector, headcount, headquarters | Community-edited. SEC and GLEIF cover the same companies where they file |
+| State and province populations (`admin1_population`) | Wikidata | Guess | Population of a state-scoped run | P1082 on the item carrying the unit's ISO 3166-2 code, latest statement (preferred rank first). Usually sourced to national statistics offices but crowd-edited and of mixed vintage (some censuses predate 2015). 3,605 of 4,304 codes covered on 2026-11-28; a unit without a figure cannot be picked. Age, income and urban shares stay national |
 
 ## Model priors
 
@@ -109,6 +110,8 @@ Three quarters of the model priors are guesses. Most carry wide ranges and low c
 
 LLM-set values (origin `llm`, the calibrator, actor and crowd agents) are bounded by the ranges above and cite evidence ids from the datasets above. The range they move within keeps its tier, but the value an agent picks is labeled unverified ("AI · unverified"): it is not the source's value.
 
+**Place research.** On a scoped run the researcher (web search and fetch) adds cited findings (`web:<n>`) the agents can cite as evidence. A finding is a sentence the API attached a web citation to, and any number outside the cited text must appear in the cited passage; but the source can be anything the search returns, so a value set from a finding is still "AI · unverified"; its source string carries the URL. Findings are listed in the report's "Place and research" section with the roles that used them.
+
 **In the product.** Every assumption carries this tier (`Assumption.tier`, set from `models.SOURCE_TIERS`; keys not listed there are unverified). Assumption chips show it, with a dashed border when unverified; the data drawer and `/assumptions` list it; the report appendix adds a Basis column and the count of unverified assumptions. Update `SOURCE_TIERS` together with this audit.
 
 ## Analogs (past events used for comparison)
@@ -126,7 +129,7 @@ Two are guesses:
 ## Gaps, by impact on headline numbers
 
 1. **Label tiers in the product.** Add a tier to every prior and assumption, and show "unverified" on assumption chips and in the report appendix. This satisfies "clearly labeled" for all 48 guesses at once and is the cheapest step.
-2. **City populations.** Replace Natural Earth `pop_max` with UN DESA World Urbanization Prospects (city agglomerations) and the EU JRC Global Human Settlement Layer population grid. This moves persona placement and quake exposure onto G sources.
+2. **City populations.** Replace Natural Earth `pop_max` with UN DESA World Urbanization Prospects (city agglomerations) and the EU JRC Global Human Settlement Layer population grid. This moves persona placement and quake exposure onto G sources. The same grid summed over admin-1 polygons would replace the Wikidata state populations.
 3. ~~**Epidemiology fatality curve.**~~ Done 2026-11-24: Verity et al. (2020) by decade, weighted by WDI age bands.
 4. ~~**Quick verified swaps.**~~ Done 2026-11-24: WDI merchandise exports per country; Allen, Wald & Worden (2012) intensity with θ refit to 13.2 (deaths: five of six within 4×, Gorkha 25×; scale reach 8/11, down from 10/11).
 5. **Trade inputs:**
