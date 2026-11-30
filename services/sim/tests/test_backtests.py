@@ -50,8 +50,8 @@ def test_earthquake_fatalities_backtest():
         inside += lo <= obs <= hi
     bias = 10 ** np.mean(logs)
     assert 1 / 2 <= bias <= 2, f'geometric-mean bias {bias:.2f}'
-    # PAGER's country curves with the fitted shift (disaster.PAGER_SHIFT): mean |log10 error| 0.28 on 2026-11-29, against
-    # 0.48 for the GDP-based curve they replaced; five of six within 2.5× (Kahramanmaraş about 7× under)
+    # PAGER's country curves with the fitted shift (disaster.PAGER_SHIFT): mean |log10 error| 0.26 on snapshot 2026-11-30
+    # (UN city populations), against 0.50 for the GDP-based curve they replaced; five of six within 2× (Kahramanmaraş about 6× under)
     assert np.mean(np.abs(logs)) <= 0.32, f'mean |log10 error| {np.mean(np.abs(logs)):.3f}'
     assert sum(abs(x) <= math.log10(2.5) for x in logs) >= 5
     assert inside >= 5  # the record sits inside the prior-swept range

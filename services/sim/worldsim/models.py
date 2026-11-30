@@ -12,7 +12,7 @@ Origin = Literal['data', 'model', 'llm', 'user', 'mock']
 Tier = Literal['user', 'government', 'peer_reviewed', 'fit', 'partial', 'guess']
 # Audited values that are not guesses; every other model or data value is one. Update with the audit.
 SOURCE_TIERS: dict[str, Tier] = {
-    'latent_days': 'government', 'infectious_days': 'government', 'income_proxy': 'government',
+    'latent_days': 'government', 'infectious_days': 'government', 'income_proxy': 'government', 'city_pop_un': 'government',
     'bass_p': 'peer_reviewed', 'bass_q': 'peer_reviewed', 'r0': 'peer_reviewed', 'rupture_factor': 'peer_reviewed',
     'passthrough': 'peer_reviewed', 'elasticity': 'peer_reviewed', 'intensity_offset': 'peer_reviewed',
     'pager_shift': 'fit',

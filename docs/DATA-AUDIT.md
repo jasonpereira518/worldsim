@@ -18,7 +18,7 @@ Tiers used below:
 
 | | Verified (G, P) | Fit or Partial | Guess | Total |
 |---|---|---|---|---|
-| Datasets | 5 | – | 6 | 11 |
+| Datasets | 6 | – | 6 | 12 |
 | Model priors | 9 | 4 | 48 | 61 |
 | Model constants | 2 | – | 4 | 6 |
 | Analogs (past events) | 17 | – | 2 | 19 |
@@ -36,8 +36,9 @@ Three quarters of the model priors are guesses. Most carry wide ranges and low c
 | Empirical earthquake fatality curves (PAGER v2.2) | USGS | G | Earthquake death rate by shaking intensity, θ and β per country | `worldsim/pager_fatality.json` from usgs/pager `fatality.xml` (commit 759a98a, 2017); method in Jaiswal, Wald & Hearne (2009, USGS OFR 2009-1136) and Jaiswal & Wald (2010, peer-reviewed). 26 countries fitted on their own earthquakes, the rest on their region's |
 | Admin-0 countries, 1:50m | Natural Earth | Guess | Country keys, boundaries, centroids | Community cartography (public domain). Geometry is fine in practice; it is still not a qualifying source |
 | Admin-1 provinces, 1:10m | Natural Earth | Guess | Province areas: rural population spread, quake exposure | Same |
-| Populated places, 1:50m | Natural Earth | Guess | **Persona placement and city populations** (`pop_max`, a metro estimate circa 2015); quake exposure discs | The highest-impact unverified input: city sizes drive where people are and who shakes |
-| Populated places, 1:10m (gazetteer) | Natural Earth | Guess | Place lookup; persona cities of a state-scoped run | `pop_max` sets city sizes only when a run is limited to a state or province (1:50m has too few cities there) |
+| World Urbanization Prospects 2025, cities | UN DESA Population Division | G | **City populations** for persona placement and quake exposure: 982 of 1,228 map places take the population of the UN city (Degree of Urbanisation, 2025) within 40 km in their country; 22 places inside another place's UN city are merged into it | CC BY 3.0 IGO. Cities from GHSL population grids, so this also covers the GHSL step |
+| Populated places, 1:50m | Natural Earth | Guess | Map places (names, coordinates, hub and capital flags); populations only for the 246 places with no UN city in range, all under 0.7M | Each run's appendix states the split (`city_pop_un`, `city_pop_ne`) |
+| Populated places, 1:10m (gazetteer) | Natural Earth | Guess | Place lookup; persona cities of a state-scoped run | `pop_max` sets city sizes only when a run is limited to a state or province (1:50m has too few cities there, and the UN cities are not matched to these places yet) |
 | Company profiles | Wikidata | Guess | Company selection, sector, headcount, headquarters | Community-edited. SEC and GLEIF cover the same companies where they file |
 | State and province populations (`admin1_population`) | Wikidata | Guess | Population of a state-scoped run | P1082 on the item carrying the unit's ISO 3166-2 code, latest statement (preferred rank first). Usually sourced to national statistics offices but crowd-edited and of mixed vintage (some censuses predate 2015). 3,605 of 4,304 codes covered on 2026-11-28; a unit without a figure cannot be picked. Age, income and urban shares stay national |
 
@@ -130,9 +131,9 @@ Two are guesses:
 ## Gaps, by impact on headline numbers
 
 1. **Label tiers in the product.** Add a tier to every prior and assumption, and show "unverified" on assumption chips and in the report appendix. This satisfies "clearly labeled" for all 48 guesses at once and is the cheapest step.
-2. **City populations.** Replace Natural Earth `pop_max` with UN DESA World Urbanization Prospects (city agglomerations) and the EU JRC Global Human Settlement Layer population grid. This moves persona placement and quake exposure onto G sources. The same grid summed over admin-1 polygons would replace the Wikidata state populations.
+2. ~~**City populations.**~~ Done 2026-11-30: UN World Urbanization Prospects 2025 (Degree of Urbanisation cities, built on GHSL grids) for 982 of 1,228 places; θ refit to 13.4. Open: the same GHSL grids summed over admin-1 polygons would replace the Wikidata state populations.
 3. ~~**Epidemiology fatality curve.**~~ Done 2026-11-24: Verity et al. (2020) by decade, weighted by WDI age bands.
-4. ~~**Quick verified swaps.**~~ Done 2026-11-24: WDI merchandise exports per country; Allen, Wald & Worden (2012) intensity with θ refit to 13.2 (deaths: five of six within 4×, Gorkha 25×; scale reach 8/11, down from 10/11).
+4. ~~**Quick verified swaps.**~~ Done 2026-11-24: WDI merchandise exports per country; Allen, Wald & Worden (2012) intensity with θ refit to 13.2 (13.4 after the UN city populations) (deaths: five of six within 4×, Gorkha 25×; scale reach 8/11, down from 10/11).
 5. **Earthquake site amplification and fire.** Done 2026-11-29: deaths use USGS PAGER's country curves (see `pager_shift`). Still open: a site-amplification term (USGS global Vs30 proxy, Wald & Allen 2007) in place of the uniform shift, which leaves a quake under Tokyo at about a quarter of the government's collapse-death estimate; and fire following earthquakes, about two-thirds of that estimate's deaths.
 6. **Trade inputs:**
    - `product_share`: UN Comtrade (UN Statistics Division).

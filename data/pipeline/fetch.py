@@ -43,7 +43,7 @@ class Fetcher:
         if self.retrieved is None or retrieved < self.retrieved:
             self.retrieved = retrieved
 
-    def _get(self, url: str, headers: dict[str, str], body: bytes | None) -> Any:
+    def _get(self, url: str, headers: dict[str, str], body: bytes | None, decode: Callable[[bytes], Any] = json.loads) -> Any:
         """Live request with 4 attempts on 429/5xx/network errors; 429 waits for Retry-After (≤ 2 min). None on 404."""
         for attempt in range(4):
             wait = self.min_interval - (time.monotonic() - self._last)
@@ -54,7 +54,7 @@ class Fetcher:
             backoff = 2 ** (attempt + 1)
             try:
                 with urllib.request.urlopen(req, timeout=120) as r:
-                    return json.load(r)
+                    return decode(r.read())
             except urllib.error.HTTPError as e:
                 if e.code == 404:
                     return None
@@ -70,13 +70,14 @@ class Fetcher:
         raise AssertionError('unreachable')
 
     def json(self, url: str, *, headers: dict[str, str] | None = None, body: bytes | None = None,
-             transform: Callable[[Any], Any] | None = None) -> Any:
-        """GET (or POST `body`) url as JSON. `transform` shrinks the payload before it is cached (e.g. EDGAR company facts)."""
+             transform: Callable[[Any], Any] | None = None, decode: Callable[[bytes], Any] = json.loads) -> Any:
+        """GET (or POST `body`) url as JSON. `transform` shrinks the payload before it is cached (e.g. EDGAR company facts);
+        `decode` turns a non-JSON body (e.g. a spreadsheet) into JSON-able rows, which are what gets cached."""
         key = url.encode() + (body or b'')
         path = CACHE_DIR / self.job_id / (hashlib.sha1(key).hexdigest() + '.json')
         if not self.offline:
             try:
-                payload = self._get(url, headers or {}, body)
+                payload = self._get(url, headers or {}, body, decode)
                 if transform and payload is not None:
                     payload = transform(payload)
                 retrieved = now_iso()

@@ -20,8 +20,9 @@ CURVES = json.loads((Path(__file__).resolve().parents[1] / 'pager_fatality.json'
 PAGER = (f'Jaiswal & Wald (2010), USGS PAGER empirical fatality model v2.2: rate = Φ(ln(MMI/θ)/β), θ and β fitted per country '
          f'or per region ({CURVES["url"]})')
 CURVE_ALIAS = {'XKX': 'SRB'}  # PAGER predates Kosovo's code; its earthquakes sit under Serbia's
-# fitted: minimizes mean |log10(simulated / recorded deaths)| over the six backtests (0.28, against 0.48 for the
-# GDP-based curve it replaced); a uniform shift cannot follow basin amplification (Tokyo's Kanto basin shakes harder)
+# fitted: minimizes mean |log10(simulated / recorded deaths)| over the six backtests (0.26 on snapshot 2026-11-30 with UN
+# city populations, against 0.50 for the GDP-based curve it replaced); a uniform shift cannot follow basin amplification
+# (Tokyo's Kanto basin shakes harder)
 PAGER_SHIFT = 0.75
 
 
@@ -119,8 +120,8 @@ class Earthquake(Module):
     explain_keys = [('gdp_per_capita_usd', 'GDP per capita $'), ('urban_pct', 'urban %'), ('hospital_beds_per1000', 'hospital beds per 1,000')]
     calibration_note = ('Deaths use USGS PAGER\'s fatality curve for each country, shifted by one intensity offset fitted to six recorded '
                         'earthquakes (Izmit 1999, Kahramanmaraş 2023, Gorkha 2015, Haiti 2010, Kumamoto 2016, Wenchuan 2008): median deaths over '
-                        'rupture strikes within a factor of 2.5 of the record for five, geometric-mean bias about 0.8×. Kahramanmaraş is '
-                        'underpredicted about 7× (Turkey\'s curve predates its 2023 building failures). Basin amplification and fire are not '
+                        'rupture strikes within a factor of 2 of the record for five, geometric-mean bias about 1.0×. Kahramanmaraş is '
+                        'underpredicted about 6× (Turkey\'s curve predates its 2023 building failures). Basin amplification and fire are not '
                         'modeled: a quake under Tokyo gives about a quarter of the government\'s collapse-death estimate and none of its fire '
                         'deaths. Expect order-of-magnitude, not exact, tolls. tests/test_backtests.py')
     policy_menu = {

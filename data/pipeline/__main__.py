@@ -13,7 +13,7 @@ from datetime import date, datetime, timezone
 import duckdb
 
 from .fetch import DATA_DIR, Fetcher, SourceUnavailable, now_iso
-from .jobs import admin1_population as ap, companies as co, naturalearth as ne, worldbank as wb
+from .jobs import admin1_population as ap, companies as co, naturalearth as ne, unwup as un, worldbank as wb
 from .store import build_snapshot, latest, parquet
 
 # (catalog metadata, job, seconds between live requests). Order matters: later jobs read what earlier ones put in ctx.
@@ -23,6 +23,7 @@ JOBS = [
     (ap.ADMIN1_POP, ap.run_admin1_population, 1.0),  # Wikidata query service: rate-limits bursts
     (wb.WDI, wb.run_wdi, 0.2),
     (wb.CLASSIFICATION, wb.run_classification, 0),
+    (un.CITIES, un.run, 0),
     (co.WIKIDATA, co.run_wikidata, 1.0),
     (co.GLEIF, co.run_gleif, 1.0),
     (co.EDGAR, co.run_edgar, 0.12),  # SEC fair-access limit: 10 requests/second

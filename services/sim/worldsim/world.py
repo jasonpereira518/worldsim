@@ -67,6 +67,7 @@ class City:
     capital: bool
     hub: bool
     country: str
+    pop_source: str = 'Natural Earth'
 
 
 @dataclass
@@ -138,6 +139,49 @@ def gazetteer() -> list[tuple[tuple[str, ...], City]]:
             for p in json.loads(GAZETTEER_JSON.read_text())['places']]
 
 
+UN_SOURCE = 'UN WUP 2025'
+
+
+# Natural Earth codes for places the UN files under another code (Somaliland is within Somalia in UN data)
+UN_ISO3 = {'PSX': 'PSE', 'KOS': 'XKX', 'SOL': 'SOM'}
+
+
+def un_populations(cities: list[City], un: list[tuple], radius_km: float = 40.0) -> list[City]:
+    """Map places take UN World Urbanization Prospects populations: each place gets the largest UN city in its country
+    within `radius_km` of its population-weighted center (matched by distance, since the two lists name cities differently;
+    a large city's center can sit 30-40 km from the map point, as Durban's does). A UN city counts once: when
+    several places fall inside it, the nearest keeps it and the others are dropped as parts of it. Places with no UN city
+    in range keep their Natural Earth estimate."""
+    import numpy as np
+    by: dict[str, list] = {}
+    for iso3, lat, lon, pop in un:
+        by.setdefault(iso3, []).append((lat, lon, pop))
+    best: dict[int, tuple[int, float, float]] = {}  # place index → (UN city index in its country, distance, population)
+    owner: dict[tuple[str, int], tuple[int, float]] = {}  # (iso3, UN city index) → (place index, distance)
+    for i, c in enumerate(cities):
+        iso3 = UN_ISO3.get(c.iso3, c.iso3)
+        cand = by.get(iso3)
+        if not cand:
+            continue
+        a = np.array(cand, dtype=float)
+        d = haversine_km(c.lat, c.lon, a[:, 0], a[:, 1])
+        near = np.flatnonzero(d <= radius_km)
+        if not len(near):
+            continue
+        k = int(near[np.argmax(a[near, 2])])
+        best[i] = (k, float(d[k]), float(a[k, 2]))
+        prev = owner.get((iso3, k))
+        if prev is None or d[k] < prev[1]:
+            owner[(iso3, k)] = (i, float(d[k]))
+    out = []
+    for i, c in enumerate(cities):
+        if i not in best:
+            out.append(c)
+        elif owner[(UN_ISO3.get(c.iso3, c.iso3), best[i][0])][0] == i:
+            out.append(City(c.id, c.name, c.iso3, c.admin1, c.lat, c.lon, best[i][2], c.capital, c.hub, c.country, UN_SOURCE))
+    return out
+
+
 def load_world(snapshot_dir: Path | None = None) -> World:
     cities = _load_cities()
     path = snapshot_dir or _latest_snapshot()
@@ -163,6 +207,9 @@ def load_world(snapshot_dir: Path | None = None) -> World:
     for iso3, key, value, year, source, as_of, unit in rows:
         if iso3 in countries:
             countries[iso3].ind[key] = Value(float(value), int(year), source, as_of, unit)
+    un = _q(con, path, 'city_populations', 'SELECT iso3, lat, lon, population FROM {t}')
+    if un:
+        cities = un_populations(cities, un)
     # Cities whose iso3 is not a snapshot country still need a home.
     for c in cities:
         countries.setdefault(c.iso3, Country(iso3=c.iso3, name=c.country, lat=c.lat, lon=c.lon))

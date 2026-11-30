@@ -93,6 +93,19 @@ CREATE TABLE admin1_population (
   CHECK (population IS NOT NULL OR missing_reason IS NOT NULL)
 );
 
+CREATE TABLE city_populations (
+  city_code  BIGINT PRIMARY KEY,  -- UN WUP City_Code
+  iso3       VARCHAR NOT NULL CHECK (regexp_full_match(iso3, '[A-Z]{3}')),
+  name       VARCHAR NOT NULL,
+  capital    BOOLEAN NOT NULL,
+  lat        DOUBLE NOT NULL CHECK (lat BETWEEN -90 AND 90),   -- population-weighted centroid
+  lon        DOUBLE NOT NULL CHECK (lon BETWEEN -180 AND 180),
+  year       INTEGER NOT NULL CHECK (year BETWEEN 1975 AND 2050),
+  population DOUBLE NOT NULL CHECK (population >= 0),
+  source VARCHAR NOT NULL, as_of DATE NOT NULL, license VARCHAR NOT NULL, retrieved TIMESTAMP NOT NULL,
+  confidence VARCHAR NOT NULL CHECK (confidence IN ('high', 'medium', 'low'))
+);
+
 CREATE TABLE companies (
   id              VARCHAR PRIMARY KEY CHECK (regexp_full_match(id, '[a-z0-9-]+')),
   qid             VARCHAR NOT NULL UNIQUE,
