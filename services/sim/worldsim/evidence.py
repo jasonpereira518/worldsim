@@ -27,13 +27,25 @@ SPECS = {
     'search_analogs': ('Search the library of past events with recorded outcomes (deaths, cases, units, countries) and sources.',
                        _obj({'query': {'type': 'string'}})),
     'list_priors': ('The simulation model parameters for this scenario: central value, allowed range, unit and source.', _obj({})),
+    'search_findings': ('Search the facts researched for this scenario (web pages and official feeds, each graded government, '
+                        'peer-reviewed or other, and marked unverified when its quote was not found on the page).',
+                        _obj({'query': {'type': 'string'}, 'iso3': {'type': ['string', 'null'], 'description': 'optional ISO3 filter'}})),
 }
 
 
+def finding_item(f) -> dict:
+    """A research Finding as an evidence item. `_verified` False keeps its numbers out of text() (the allowed numbers)."""
+    return {'id': f.id, 'title': f.claim, 'value': f.value, 'unit': f.unit, 'year': None,
+            'source': f'{f.publisher} · {f.tier.replace("_", "-")}' + ('' if f.verified else ' · unverified') + f' ({f.url})',
+            'text': f.excerpt, '_verified': f.verified}
+
+
 class Evidence:
-    def __init__(self, world, spec=None, priors=None):
+    def __init__(self, world, spec=None, priors=None, findings=None):
         self.world, self.spec, self.priors = world, spec, list(priors or [])
+        self.findings = list(findings or [])
         self.seen: dict[str, dict] = {}
+        self._add([finding_item(f) for f in self.findings])  # researched before this role started: citable without a lookup
 
     def _add(self, items: list[dict], note: str | None = None) -> dict:
         for it in items:
@@ -91,6 +103,11 @@ class Evidence:
         return self._add([{'id': f'prior:{p.key}', 'title': p.text, 'value': p.value, 'unit': p.unit, 'year': None, 'source': p.source or p.origin,
                            'text': f'allowed range {p.low:g} to {p.high:g}; confidence {p.confidence}'} for p in self.priors])
 
+    def search_findings(self, query: str, iso3: str | None = None) -> dict:
+        from .research import search
+        hits = search(self.findings, query, iso3)
+        return self._add([finding_item(f) for f in hits], None if hits else 'no researched fact matched')
+
     def tools(self, names: list[str]) -> list[dict]:
         return [{'name': n, 'description': SPECS[n][0], 'input_schema': SPECS[n][1], 'fn': getattr(self, n)} for n in names]
 
@@ -98,4 +115,5 @@ class Evidence:
         return bool(ids) and all(i in self.seen for i in ids)
 
     def text(self) -> str:
-        return ' '.join(f'{it["title"]} {it["value"] if it["value"] is not None else ""} {it["year"] or ""} {it["text"]}' for it in self.seen.values())
+        return ' '.join(f'{it["title"]} {it["value"] if it["value"] is not None else ""} {it["year"] or ""} {it["text"]}'
+                        for it in self.seen.values() if it.get('_verified', True))

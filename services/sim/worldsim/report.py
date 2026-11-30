@@ -270,7 +270,7 @@ def build_report(run) -> dict:
         'key_outcomes': [m.model_dump() for m in run.summary.metrics],
         'timeline': timeline(run), 'geography': geography(run), 'winners_losers': winners_losers(run), 'voices': pick_voices(run),
         'causal': run.traj.causal, 'sensitivities': run.sensitivity, 'decision_points': decision_points(run),
-        'confidence': conf, 'appendix': appendix(run), 'decisions': dec,
+        'confidence': conf, 'appendix': appendix(run), 'decisions': dec, 'research': run.agent_state.get('dossier', []),
         'scale': {**run.scale, 'narrative': stored['scale_narrative']} if run.scale else None,
         'series': {'key': run.module.key_metric, 'unit': run.module.key_unit, 'dates': [f.date for f in run.frames],
                    'band': [f.band for f in run.frames]},
@@ -343,6 +343,21 @@ def decisions_markdown(d: dict | None) -> list[str]:
     return L
 
 
+RESEARCH_TIER = {'government': 'official', 'peer_reviewed': 'peer-reviewed', 'other': 'other'}
+
+
+def research_markdown(findings: list[dict]) -> list[str]:
+    """Section 13: what the researcher found, graded by code (research.py); unverified means its quote was not on a fetched page."""
+    if not findings:
+        return []
+    L = ['', '## 13. Research', '', f'{sum(f["verified"] and f["tier"] != "other" for f in findings)} of {len(findings)} researched facts are '
+         'official or peer-reviewed and were checked against the page they quote. Agents could cite them; they change no number themselves.', '',
+         '| Fact | Value | Publisher | Basis | As of | Link |', '|---|---|---|---|---|---|']
+    L += [f'| {f["claim"]} | {"" if f["value"] is None else f"{f["value"]:g}"} {f.get("unit") or ""} | {f["publisher"]} | '
+          f'{RESEARCH_TIER[f["tier"]] if f["verified"] else "unverified"} | {f.get("as_of") or ""} | {f["url"]} |' for f in findings]
+    return L
+
+
 def to_markdown(r: dict) -> str:
     L = [f'# {r["title"]}', '', f'> {r["disclaimer"]}', '', f'Prompt: *{r["prompt"]}*  ', f'Horizon: {r["start_date"]} to {r["end_date"]} · module: {r["module"]}', '',
          '## 1. Headline', '', r['headline'], ''] + scale_markdown(r.get('scale')) + \
@@ -389,6 +404,7 @@ def to_markdown(r: dict) -> str:
     L += ['', '| Assumption | Value | Basis | Origin | Confidence | Source |', '|---|---|---|---|---|---|']
     L += [f'| {a["text"]} | {a["value"] if a["value"] is not None else ""} {a.get("unit") or ""} | {TIER_LABEL.get(a.get("tier"), "unverified")} | '
           f'{a["origin"]} | {a["confidence"]} | {a.get("source") or ""} |' for a in A]
+    L += research_markdown(r.get('research') or [])
     run = r['appendix']['run']
     L += ['', f'Run `{run["run_id"]}` · seed {run["seed"]} · {run["engine"]} · snapshot `{run["snapshot"]}` · ensemble {run["ensemble_size"]} (median member {run["median_member"]}).', '']
     return '\n'.join(L)

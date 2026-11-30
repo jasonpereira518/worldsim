@@ -53,6 +53,30 @@ class Assumption(BaseModel):
         return self
 
 
+class AppliesTo(BaseModel):
+    iso3: list[str] = Field(default_factory=list)
+    prior_keys: list[str] = Field(default_factory=list)
+    topic: str = ''
+
+
+class Finding(BaseModel):
+    """One researched fact. The model proposes it; code grades the publisher and checks the excerpt is on the fetched
+    page and carries its value, and the claim's other numbers are on that page (research.py). Only a verified finding can be official or peer-reviewed."""
+    id: str
+    claim: str
+    value: float | None = None
+    unit: str = ''
+    as_of: str | None = None
+    url: str
+    publisher: str
+    excerpt: str
+    retrieved: str
+    tier: Literal['government', 'peer_reviewed', 'other']
+    verified: bool
+    applies_to: AppliesTo = Field(default_factory=AppliesTo)
+    method: Literal['feed', 'web'] = 'web'
+
+
 class Place(BaseModel):
     id: int
     name: str
