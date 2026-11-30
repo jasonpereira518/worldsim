@@ -51,7 +51,7 @@ DONE = NS(stop_reason='end_turn', usage=usage(searches=1), content=[
          NS(type='char_location', document_index=0, document_title='MHLW hospital report', cited_text='12.6 hospital beds per 1,000 population (2021)')),
 ])
 CALIBRATION = {'proposals': [
-    {'key': 'theta_rich', 'value': 13.6, 'low': 13.0, 'high': 14.0, 'rationale': 'Post-1981 building standards cover most homes.', 'evidence': ['web:2']},
+    {'key': 'theta_shift', 'value': 0.3, 'low': 0.0, 'high': 0.5, 'rationale': 'Post-1981 building standards cover most homes.', 'evidence': ['web:2']},
     {'key': 'depth_km', 'value': 15.0, 'low': None, 'high': None, 'rationale': 'Cites a finding that does not exist.', 'evidence': ['web:99']},
 ]}
 
@@ -127,12 +127,12 @@ def test_researcher_writes_findings_the_calibrator_can_cite(fake):
     r = run.config.spec.research
     assert r.scope == 'Japan' and [x.id for x in r.findings] == ['web:1', 'web:2', 'web:3', 'web:4', 'web:5']
     brief = json.loads(agents.research_brief(run))
-    assert brief['place']['countries'] == ['Japan'] and any(p['key'] == 'theta_rich' for p in brief['open_parameters'])
+    assert brief['place']['countries'] == ['Japan'] and any(p['key'] == 'theta_shift' for p in brief['open_parameters'])
     assert json.loads(json.dumps(agents.scenario_brief(run)))['research']['findings'][1]['id'] == 'web:2'
     step, apply = agents.calibrator(run, llm.Budget(), [])
     assert step.summary.startswith('Set 1 parameter') and 'discarded 1' in step.summary and step.evidence == ['web:2']
     apply(run.config.spec)
-    a = next(a for a in run.config.spec.assumptions if a.id == 'theta_rich')
+    a = next(a for a in run.config.spec.assumptions if a.id == 'theta_shift')
     assert a.origin == 'llm' and a.tier == 'guess' and 'bousai.go.jp' in a.source  # cited, still AI · unverified
 
 

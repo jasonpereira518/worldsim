@@ -44,11 +44,14 @@ def test_earthquake_fatalities_backtest():
     logs, inside = [], 0
     for name, lat, lon, mag, depth, obs, _ in EARTHQUAKES:
         sim = simulate(w, lat, lon, mag, depth)
-        lo = simulate(w, lat, lon, mag, depth, theta_rich=prior('theta_rich', 'high'), beta=prior('beta', 'low'))
-        hi = simulate(w, lat, lon, mag, depth, theta_rich=prior('theta_rich', 'low'), beta=prior('beta', 'high'))
+        lo = simulate(w, lat, lon, mag, depth, pager_shift=prior('pager_shift', 'low'), theta_shift=prior('theta_shift', 'high'))
+        hi = simulate(w, lat, lon, mag, depth, pager_shift=prior('pager_shift', 'high'), theta_shift=prior('theta_shift', 'low'))
         logs.append(math.log10(max(sim, 1) / obs))
         inside += lo <= obs <= hi
     bias = 10 ** np.mean(logs)
-    assert 1 / 3 <= bias <= 3, f'geometric-mean bias {bias:.2f}'
-    assert sum(abs(x) <= math.log10(5) for x in logs) >= 5  # within 5× for five of six
+    assert 1 / 2 <= bias <= 2, f'geometric-mean bias {bias:.2f}'
+    # PAGER's country curves with the fitted shift (disaster.PAGER_SHIFT): mean |log10 error| 0.28 on 2026-11-29, against
+    # 0.48 for the GDP-based curve they replaced; five of six within 2.5× (Kahramanmaraş about 7× under)
+    assert np.mean(np.abs(logs)) <= 0.32, f'mean |log10 error| {np.mean(np.abs(logs)):.3f}'
+    assert sum(abs(x) <= math.log10(2.5) for x in logs) >= 5
     assert inside >= 5  # the record sits inside the prior-swept range

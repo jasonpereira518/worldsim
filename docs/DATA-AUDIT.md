@@ -18,8 +18,8 @@ Tiers used below:
 
 | | Verified (G, P) | Fit or Partial | Guess | Total |
 |---|---|---|---|---|
-| Datasets | 4 | – | 6 | 10 |
-| Model priors | 9 | 6 | 47 | 62 |
+| Datasets | 5 | – | 6 | 11 |
+| Model priors | 9 | 4 | 48 | 61 |
 | Model constants | 2 | – | 4 | 6 |
 | Analogs (past events) | 17 | – | 2 | 19 |
 
@@ -33,6 +33,7 @@ Three quarters of the model priors are guesses. Most carry wide ranges and low c
 | Country classification | World Bank | G | Income group, region | |
 | EDGAR XBRL company facts | U.S. SEC | G | Company financials, supplier revenue shares | |
 | Legal Entity Identifiers | GLEIF | G | Company legal identity, headquarters | GLEIF is overseen by a committee of public regulators (FSB / G20 mandate) |
+| Empirical earthquake fatality curves (PAGER v2.2) | USGS | G | Earthquake death rate by shaking intensity, θ and β per country | `worldsim/pager_fatality.json` from usgs/pager `fatality.xml` (commit 759a98a, 2017); method in Jaiswal, Wald & Hearne (2009, USGS OFR 2009-1136) and Jaiswal & Wald (2010, peer-reviewed). 26 countries fitted on their own earthquakes, the rest on their region's |
 | Admin-0 countries, 1:50m | Natural Earth | Guess | Country keys, boundaries, centroids | Community cartography (public domain). Geometry is fine in practice; it is still not a qualifying source |
 | Admin-1 provinces, 1:10m | Natural Earth | Guess | Province areas: rural population spread, quake exposure | Same |
 | Populated places, 1:50m | Natural Earth | Guess | **Persona placement and city populations** (`pop_max`, a metro estimate circa 2015); quake exposure discs | The highest-impact unverified input: city sizes drive where people are and who shakes |
@@ -69,13 +70,13 @@ Three quarters of the model priors are guesses. Most carry wide ranges and low c
 | `domestic_mixing`, `ascertainment`, `report_lag`, `seed`, `vaccine_rate` | Guess | Analyst priors |
 | Policy menu ranges (lockdown, border closure) | Guess | Cites the Oxford COVID-19 Government Response Tracker (Hale et al. 2021, peer-reviewed), but thresholds and lags are not fitted to it |
 
-### Disaster: earthquakes (14 model priors: 2 verified, 3 fit or partial, 9 guesses)
+### Disaster: earthquakes (13 model priors: 2 verified, 1 fit, 10 guesses)
 
 | Prior | Tier | Source or reason |
 |---|---|---|
 | `rupture_factor` | P | Wells & Coppersmith (1994) subsurface rupture length; the 0.7–1.6 factor is ours |
-| `theta_rich`, `beta` | Fit | USGS PAGER form (Jaiswal & Wald 2010), fitted by us to six historical death tolls from national agencies |
-| `theta_drop` | Partial | PAGER form; the size of the drop is ours |
+| `pager_shift` | Fit | +0.75 MMI added before each country's PAGER curve (fitted on ShakeMap intensities), fitted by us to six historical death tolls from national agencies (mean \|log10 error\| 0.28). Replaced on 2026-11-29 the GDP-based `theta_rich`, `theta_drop` and `beta` (mean \|log10 error\| 0.48) |
+| `theta_shift` | Guess | ±0.5 MMI around each country's PAGER θ: our range for its uncertainty; the retrofit counterfactual sets +1 |
 | `intensity_offset` | P | Allen, Wald & Worden (2012), rupture-distance intensity prediction equation (coefficients as implemented in OpenQuake); the ±0.7 MMI range is its standard deviation. Replaced an uncited relation that shook distant sites 0.4–0.7 MMI harder |
 | `depth_km`, `urban_density` | Guess | Analyst priors |
 | `injury_ratio`, `displacement`, `capital_ratio` | Guess | Analyst priors |
@@ -103,7 +104,7 @@ Three quarters of the model priors are guesses. Most carry wide ranges and low c
 |---|---|---|
 | Income distribution per country | G | Lognormal fitted to WDI GDP per capita and Gini (σ from Gini is exact for a lognormal) |
 | Age fatality curve | P | Verity et al. (2020) infection fatality ratio by decade, weighted by each country's WDI 5-year age bands (G); `severity` scales it (world IFR 0.62% at 1×) |
-| `vulnerability()` (θ from GDP per capita) | Guess | Our log-linear mapping between $1,000 and $60,000 |
+| `vulnerability()` (building fragility from GDP per capita) | Guess | Our log-linear mapping between $1,000 and $60,000; since 2026-11-29 it sets damage, displacement and outages only (deaths use the PAGER curves) |
 | `STANCE_BANDS` (crowd behavior multipliers) | Guess | Our bands per label |
 | Scale thresholds (100 people, 0.01%, 25%, 25 countries on 3 continents) | Guess | Definitions, not estimates; they should be labeled as conventions |
 | Generic `CLASS` table | Guess | As above |
@@ -132,10 +133,11 @@ Two are guesses:
 2. **City populations.** Replace Natural Earth `pop_max` with UN DESA World Urbanization Prospects (city agglomerations) and the EU JRC Global Human Settlement Layer population grid. This moves persona placement and quake exposure onto G sources. The same grid summed over admin-1 polygons would replace the Wikidata state populations.
 3. ~~**Epidemiology fatality curve.**~~ Done 2026-11-24: Verity et al. (2020) by decade, weighted by WDI age bands.
 4. ~~**Quick verified swaps.**~~ Done 2026-11-24: WDI merchandise exports per country; Allen, Wald & Worden (2012) intensity with θ refit to 13.2 (deaths: five of six within 4×, Gorkha 25×; scale reach 8/11, down from 10/11).
-5. **Trade inputs:**
+5. **Earthquake site amplification and fire.** Done 2026-11-29: deaths use USGS PAGER's country curves (see `pager_shift`). Still open: a site-amplification term (USGS global Vs30 proxy, Wald & Allen 2007) in place of the uniform shift, which leaves a quake under Tokyo at about a quarter of the government's collapse-death estimate; and fire following earthquakes, about two-thirds of that estimate's deaths.
+6. **Trade inputs:**
    - `product_share`: UN Comtrade (UN Statistics Division).
    - `multiplier`: OECD Trade in Value Added.
-6. **Travel:** UN Tourism international arrivals in place of the uncalibrated `travel_rate`.
-7. **Policy timing:** fit lockdown and border-closure thresholds and lags to the OxCGRT data rather than citing it.
-8. **Analogs:** drop or mark the IDC and Lloyd's List estimates.
-9. **No verified source expected:** launch behavior (awareness, capacity, competitor moves), recovery time constants, crowd bands. Keep these as labeled scenario assumptions after step 1.
+7. **Travel:** UN Tourism international arrivals in place of the uncalibrated `travel_rate`.
+8. **Policy timing:** fit lockdown and border-closure thresholds and lags to the OxCGRT data rather than citing it.
+9. **Analogs:** drop or mark the IDC and Lloyd's List estimates.
+10. **No verified source expected:** launch behavior (awareness, capacity, competitor moves), recovery time constants, crowd bands. Keep these as labeled scenario assumptions after step 1.
