@@ -18,7 +18,7 @@ Tiers used below:
 
 | | Verified (G, P) | Fit or Partial | Guess | Total |
 |---|---|---|---|---|
-| Datasets | 4 | – | 5 | 9 |
+| Datasets | 5 | – | 5 | 10 |
 | Model priors | 9 | 6 | 47 | 62 |
 | Model constants | 2 | – | 4 | 6 |
 | Analogs (past events) | 17 | – | 2 | 19 |
@@ -35,7 +35,8 @@ Three quarters of the model priors are guesses. Most carry wide ranges and low c
 | Legal Entity Identifiers | GLEIF | G | Company legal identity, headquarters | GLEIF is overseen by a committee of public regulators (FSB / G20 mandate) |
 | Admin-0 countries, 1:50m | Natural Earth | Guess | Country keys, boundaries, centroids | Community cartography (public domain). Geometry is fine in practice; it is still not a qualifying source |
 | Admin-1 provinces, 1:10m | Natural Earth | Guess | Province areas: rural population spread, quake exposure | Same |
-| Populated places, 1:50m | Natural Earth | Guess | **Persona placement and city populations** (`pop_max`, a metro estimate circa 2015); quake exposure discs | The highest-impact unverified input: city sizes drive where people are and who shakes |
+| World Urbanization Prospects 2025, cities | UN DESA Population Division | G | **City populations** for persona placement and quake exposure: 982 of 1,228 map places take the population of the UN city (Degree of Urbanisation, 2025) within 40 km in their country; 22 places inside another place's UN city are merged into it | CC BY 3.0 IGO. Cities from GHSL population grids, so this also covers the GHSL step |
+| Populated places, 1:50m | Natural Earth | Guess | Map places (names, coordinates, hub and capital flags); populations only for the 246 places with no UN city in range, all under 0.7M | Each run's appendix states the split (`city_pop_un`, `city_pop_ne`) |
 | Populated places, 1:10m (gazetteer) | Natural Earth | Guess | Place lookup only | Coordinates only; low impact |
 | Company profiles | Wikidata | Guess | Company selection, sector, headcount, headquarters | Community-edited. SEC and GLEIF cover the same companies where they file |
 
@@ -126,9 +127,9 @@ Two are guesses:
 ## Gaps, by impact on headline numbers
 
 1. **Label tiers in the product.** Add a tier to every prior and assumption, and show "unverified" on assumption chips and in the report appendix. This satisfies "clearly labeled" for all 48 guesses at once and is the cheapest step.
-2. **City populations.** Replace Natural Earth `pop_max` with UN DESA World Urbanization Prospects (city agglomerations) and the EU JRC Global Human Settlement Layer population grid. This moves persona placement and quake exposure onto G sources.
+2. ~~**City populations.**~~ Done 2026-11-30: UN World Urbanization Prospects 2025 (Degree of Urbanisation cities, built on GHSL grids) for 982 of 1,228 places; θ refit to 13.4.
 3. ~~**Epidemiology fatality curve.**~~ Done 2026-11-24: Verity et al. (2020) by decade, weighted by WDI age bands.
-4. ~~**Quick verified swaps.**~~ Done 2026-11-24: WDI merchandise exports per country; Allen, Wald & Worden (2012) intensity with θ refit to 13.2 (deaths: five of six within 4×, Gorkha 25×; scale reach 8/11, down from 10/11).
+4. ~~**Quick verified swaps.**~~ Done 2026-11-24: WDI merchandise exports per country; Allen, Wald & Worden (2012) intensity with θ refit to 13.2 (13.4 after the UN city populations) (deaths: five of six within 4×, Gorkha 25×; scale reach 8/11, down from 10/11).
 5. **Trade inputs:**
    - `product_share`: UN Comtrade (UN Statistics Division).
    - `multiplier`: OECD Trade in Value Added.

@@ -6,6 +6,19 @@ from worldsim.personas import build_population, quantile_mean, share_above, sigm
 from worldsim.world import world
 
 
+def test_un_city_populations_replace_estimates_once_per_city():
+    from worldsim.world import City, un_populations
+    mk = lambda i, name, lat, lon, pop: City(i, name, 'JPN', '', lat, lon, pop, False, False, 'Japan')
+    places = [mk(1, 'Tokyo', 35.69, 139.69, 35.7e6), mk(2, 'Yokohama', 35.44, 139.64, 3.7e6), mk(3, 'Kumamoto', 32.80, 130.71, 0.7e6),
+              mk(4, 'Remote', 26.0, 127.7, 0.1e6)]
+    un = [('JPN', 35.67, 139.66, 33.4e6), ('JPN', 32.79, 130.72, 0.65e6), ('JPN', 35.70, 139.70, 0.06e6)]  # Tokyo, Kumamoto, a small one
+    out = {c.name: c for c in un_populations(places, un)}
+    assert out['Tokyo'].pop == 33.4e6 and out['Tokyo'].pop_source.startswith('UN')  # the largest UN city in range
+    assert 'Yokohama' not in out  # inside the same UN city: merged into the nearer place, not counted twice
+    assert out['Kumamoto'].pop == 0.65e6
+    assert (out['Remote'].pop, out['Remote'].pop_source) == (0.1e6, 'Natural Earth')  # no UN city in range: estimate kept
+
+
 def test_lognormal_helpers_are_consistent():
     s = sigma_from_gini(40)
     # Gini of a lognormal: 2Φ(σ/√2) − 1

@@ -10,7 +10,7 @@ uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requi
 .venv/bin/python -m pipeline run
 ```
 
-Seven jobs, one per source: Natural Earth admin-0 and admin-1, World Bank WDI and classification, Wikidata companies, GLEIF, SEC EDGAR. Each prints its fetch status (`live`, `cached`, `partial`, `unavailable`) and row count. The rows are then validated against `pipeline/schema.sql` and published to `data/snapshots/<today>/` as Parquet, with `data/snapshots/LATEST` pointing at it. The run ends with the freshness table that `.venv/bin/python -m pipeline status` prints (exit code 1 if anything is stale, so a cron job can alert on it).
+Eight jobs, one per source: Natural Earth admin-0 and admin-1, World Bank WDI and classification, UN World Urbanization Prospects cities, Wikidata companies, GLEIF, SEC EDGAR. Each prints its fetch status (`live`, `cached`, `partial`, `unavailable`) and row count. The rows are then validated against `pipeline/schema.sql` and published to `data/snapshots/<today>/` as Parquet, with `data/snapshots/LATEST` pointing at it. The run ends with the freshness table that `.venv/bin/python -m pipeline status` prints (exit code 1 if anything is stale, so a cron job can alert on it).
 
 Options: `--offline` (cache only), `--companies 50` (smaller company set), `--snapshot ID`. Set `WORLDSIM_CONTACT=you@example.com` to add a contact to the User-Agent, as SEC asks of automated clients. SEC EDGAR is the slow step (one request per filer, throttled to stay under SEC's 10 requests/second).
 

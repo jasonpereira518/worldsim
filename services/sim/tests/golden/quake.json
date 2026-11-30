@@ -1,21 +1,21 @@
 {
  "module": "disaster",
  "ensemble": 8,
- "median_member": 5,
+ "median_member": 3,
  "metrics": {
   "Deaths": [
-   53590.1882,
-   98220.3303,
-   119698.2531,
-   206309.0312,
-   275000.9904
+   40627.9105,
+   76605.3462,
+   90753.56,
+   171874.1467,
+   229238.7231
   ],
   "Injured": [
-   230508.0708,
-   360629.164,
-   519038.6916,
-   770537.7566,
-   1197016.4131
+   166913.2348,
+   275774.9023,
+   410099.4794,
+   641943.1411,
+   998052.8429
   ],
   "Displaced at peak": [
    1406473.3553,
@@ -62,14 +62,13 @@
  },
  "events": [
   "M8.1 earthquake near Istanbul",
-  "Severe shaking (MMI ≥ 8) in 1 places",
   "Death toll passes 100",
   "Death toll passes 1,000",
   "International relief mobilizes",
   "Death toll passes 10,000",
   "Death toll passes 50,000",
-  "Displacement peaks at 2,834k people",
-  "M7.2 aftershock",
+  "M6.7 aftershock",
+  "Displacement peaks at 2,762k people",
   "90% of power and water restored"
  ],
  "bubbles": 26

@@ -99,8 +99,8 @@ class Earthquake(Module):
     mechanisms = ['ground shaking', 'building vulnerability', 'casualties and displacement', 'utility outage', 'relief and recovery']
     explain_keys = [('gdp_per_capita_usd', 'GDP per capita $'), ('urban_pct', 'urban %'), ('hospital_beds_per1000', 'hospital beds per 1,000')]
     calibration_note = ('Backtested on six earthquakes (Izmit 1999, Kahramanmaraş 2023, Gorkha 2015, Haiti 2010, Kumamoto 2016, Wenchuan 2008): '
-                        'median deaths over rupture strikes within a factor of 4 of the record for five (geometric-mean bias about 0.9× on those five); '
-                        'Gorkha is overpredicted about 25× (Kathmandu shook less than its rupture distance implies). Expect order-of-magnitude, '
+                        'median deaths over rupture strikes within a factor of 4 of the record for five (geometric-mean bias about 0.8× on those five); '
+                        'Gorkha is overpredicted about 23× (Kathmandu shook less than its rupture distance implies). Expect order-of-magnitude, '
                         'not exact, tolls. tests/test_backtests.py')
     policy_menu = {
         'aid': {'kind': 'aid', 'label': 'international relief deployment', 'metric': 'deaths_reported', 'metric_label': 'reported deaths', 'level': 'global',
@@ -116,7 +116,7 @@ class Earthquake(Module):
             Prior('depth_km', 'Hypocenter depth', 15.0, 8.0, 30.0, 'km', 'model', 'low'),
             Prior('intensity_offset', 'Shift of shaking intensity from the published equation (regional site and path effects)', 0.0, -0.7, 0.7, 'MMI', 'model', 'low',
                   'Allen, Wald & Worden (2012), J Seismol 16:409-433, rupture-distance IPE; range about its standard deviation (0.72 MMI)'),
-            Prior('theta_rich', 'PAGER-style θ for the most resilient building stock (calibrated on six historical events)', 13.2, 12.4, 14.0, 'MMI', 'model', 'low', PAGER),
+            Prior('theta_rich', 'PAGER-style θ for the most resilient building stock (calibrated on six historical events)', 13.4, 12.6, 14.2, 'MMI', 'model', 'low', PAGER),
             Prior('theta_drop', 'Reduction of θ for the most vulnerable stock', 3.5, 2.5, 4.5, 'MMI', 'model', 'low', PAGER),
             Prior('beta', 'PAGER-style β (spread of the fatality curve)', 0.18, 0.14, 0.24, '', 'model', 'low', PAGER),
             Prior('urban_density', 'Urban population density used to size city discs', 6000.0, 3000.0, 12000.0, 'people/km²', 'model', 'low'),

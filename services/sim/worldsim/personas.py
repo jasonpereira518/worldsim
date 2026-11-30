@@ -13,7 +13,7 @@ from statistics import NormalDist
 
 from .models import Assumption
 from .util import clamp01, unit
-from .world import World
+from .world import UN_SOURCE, World
 
 N = NormalDist()
 GINI_PRIOR = 38.0  # used only when a country has no Gini observation; flagged as an assumption
@@ -198,6 +198,13 @@ def build_population(w: World) -> Population:
         Assumption(id='rest_of_country', text='Population outside listed cities is placed at each country label point',
                    origin='model', confidence='medium'),
     ]
+    n_un = sum(c.pop_source == UN_SOURCE for c in w.cities)
+    if n_un:
+        assumptions.append(Assumption(id='city_pop_un', text=f'Populations of {n_un} of {len(w.cities)} cities from UN World Urbanization Prospects 2025',
+                                      origin='data', confidence='high', source='UN DESA Population Division, WUP 2025, File 21 (Degree of Urbanisation cities)'))
+    if len(w.cities) > n_un:
+        assumptions.append(Assumption(id='city_pop_ne', text=f'{len(w.cities) - n_un} places with no UN city within 40 km keep Natural Earth population estimates (circa 2015)',
+                                      origin='data', confidence='low'))
     if missing_gini:
         assumptions.append(Assumption(id='gini_prior', text=f'No Gini observation for {len(missing_gini)} countries; Gini {GINI_PRIOR:.0f} prior used',
                                       value=GINI_PRIOR, origin='model', confidence='low'))
