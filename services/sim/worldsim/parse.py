@@ -64,9 +64,24 @@ def _has(text: str, word: str) -> bool:
     return re.search(rf'(^|[^a-z]){re.escape(word)}([^a-z]|$)', text) is not None
 
 
-def find_place(text: str, w: World) -> Place | None:
+def in_scope(scope, w: World):
+    """City → whether it lies inside the scope (always True without one; a state also tests its polygon)."""
+    if scope is None:
+        return lambda c: True
+    iso = set(scope.iso3)
+    if scope.kind == 'admin1':
+        from .world import admin1_units
+        u = admin1_units(w.path).get(scope.admin1_id)
+        return lambda c: c.iso3 in iso and (u is None or u.contains(c.lat, c.lon))
+    return lambda c: c.iso3 in iso
+
+
+def find_place(text: str, w: World, scope=None) -> Place | None:
+    """The place a text names: the longest city, country or demonym match, then lookup-only gazetteer places. With a
+    scope, only places inside it count."""
     lower = text.lower()
     best, best_len = None, 0
+    ok = in_scope(scope, w)
     cities = w.city_by_name()
     capital = {}
     for c in w.cities:
@@ -76,7 +91,7 @@ def find_place(text: str, w: World) -> Place | None:
 
     def consider(key, city):
         nonlocal best, best_len
-        if city and len(key) > best_len and _has(lower, key):
+        if city and ok(city) and len(key) > best_len and _has(lower, key):
             best, best_len = city, len(key)
 
     for k, c in cities.items():
@@ -91,6 +106,8 @@ def find_place(text: str, w: World) -> Place | None:
     # named in a country beats the country itself ("Izmit, Turkey" is Izmit, not Ankara)
     from_country = best is not None and best is not seed
     for names, c in gazetteer():
+        if not ok(c):
+            continue
         for n in names:
             if len(n) > 3 and (len(n) > best_len or (from_country and c.iso3 == best.iso3)) \
                     and re.search(rf'(^|[^A-Za-z]){re.escape(n)}([^A-Za-z]|$)', text):
@@ -182,7 +199,8 @@ def rules_plausibility(assumptions: list[Assumption], text: str = '') -> Plausib
     return None
 
 
-def parse_prompt(prompt: str, w: World, answers: dict | None = None, budget: llm.Budget | None = None, audit: list | None = None) -> ScenarioSpec:
+def parse_prompt(prompt: str, w: World, answers: dict | None = None, budget: llm.Budget | None = None, audit: list | None = None,
+                 scope=None) -> ScenarioSpec:
     text = prompt.strip()
     lower = text.lower()
     rule = next((r for r in RULES if re.search(r[1], lower)), GENERIC)
@@ -252,6 +270,8 @@ def parse_prompt(prompt: str, w: World, answers: dict | None = None, budget: llm
                                       origin='user' if parse_start_date(text) != T0 else 'model', confidence='high' if parse_start_date(text) != T0 else 'medium'))
     if etype == 'disaster' and not re.search(r'quake|magnitude|tsunami', lower):
         module = 'generic'  # hydro-meteorological hazards use the generic module until their hazard models land
+    if scope is not None:
+        origin, clarify = scoped_origin(scope, module, text, answers, w, origin, clarify, assumptions)
     hard = rules_plausibility(assumptions, text)
     if hard and (hard.verdict == 'impossible' or plausibility is None):
         plausibility = hard  # physical limits outrank the intake agent's judgment
@@ -264,4 +284,57 @@ def parse_prompt(prompt: str, w: World, answers: dict | None = None, budget: llm
         actors=list(dict.fromkeys(company_names + actors_extra + ([origin.country] if origin and origin.country else []) + rule[6])),
         mechanisms=mechanisms, assumptions=assumptions, interventions=parse_interventions(text), clarifying_question=clarify,
         engine='worldsim', module=module, parser=parser, confidence='low' if module == 'generic' else 'medium', plausibility=plausibility,
+        scope=scope,
     )
+
+
+STARTS_SOMEWHERE = ('epidemiology', 'disaster', 'generic')  # modules whose event starts at the origin
+
+
+def default_origin(scope, w: World) -> Place | None:
+    """Where an event starts when the prompt names no place: a country's capital, a state's largest city; a region
+    has no default (the user is asked)."""
+    ok = in_scope(scope, w)
+    if scope.kind == 'country':
+        cands = [c for c in w.cities if ok(c)]
+        best = max(cands, key=lambda c: (c.capital, c.pop), default=None)
+    elif scope.kind == 'admin1':
+        best = max((c for _, c in gazetteer() if ok(c)), key=lambda c: c.pop, default=None) or \
+            max((c for c in w.cities if ok(c)), key=lambda c: c.pop, default=None)
+    else:
+        best = None
+    if best is None:
+        return None
+    return Place(id=best.id, name=best.name, country=best.country, iso3=best.iso3, iso2='', admin1=best.admin1,
+                 lat=best.lat, lon=best.lon, pop=best.pop, capital=best.capital, hub=best.hub)
+
+
+def scoped_origin(scope, module: str, text: str, answers: dict | None, w: World, origin: Place | None, clarify: str | None,
+                  assumptions: list[Assumption]) -> tuple[Place | None, str | None]:
+    """An event that starts somewhere must start inside the scope: a place named outside it is asked about, no place
+    at all defaults to the capital (country) or the largest city (state), or is asked about (region)."""
+    contained = module != 'trade'
+    shown = w.countries[scope.iso3[0]].name if scope.kind == 'admin1' and scope.iso3[0] in w.countries else scope.label
+    assumptions.append(Assumption(
+        id='scope', text=(f'Contained to {scope.label}: only its people are simulated; nothing enters from or leaves for the rest of the world'
+                          if contained else f'Shown for {shown}: tariffs act between the named countries and divert trade worldwide, '
+                          'so the trade model runs on the world; the map, voices and report show only this place'
+                          + (' (tariffs are national, so the whole country)' if shown != scope.label else '')),
+        origin='user', confidence='high'))
+    if module not in STARTS_SOMEWHERE:
+        return origin, clarify
+    inside = in_scope(scope, w)
+    if origin is not None and not inside(origin):
+        here = find_place((answers or {}).get('origin') or '', w, scope) or find_place(text, w, scope)
+        if here is None:
+            return None, f'{origin.name} is outside {scope.label}. Where in {scope.label} does this start?'
+        origin = here
+    if origin is None:
+        origin = default_origin(scope, w)
+        if origin is None:
+            return None, f'Where in {scope.label} does this start? Name a city.'
+        kind = 'capital' if origin.capital else 'largest city'
+        assumptions.append(Assumption(id='origin_default', text=f'No place named in {scope.label}: the event starts in {origin.name}, its {kind}',
+                                      origin='model', confidence='low'))
+        clarify = None if clarify and clarify.startswith('Where does this start') else clarify
+    return origin, clarify

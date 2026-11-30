@@ -44,6 +44,7 @@ class Country:
     subregion: str = ''
     income_group: str | None = None
     ind: dict[str, Value] = field(default_factory=dict)
+    wb_region: str = ''
 
     def get(self, key: str) -> float | None:
         v = self.ind.get(key)
@@ -194,9 +195,12 @@ def load_world(snapshot_dir: Path | None = None) -> World:
     con = duckdb.connect()
     countries = {r[0]: Country(iso3=r[0], name=r[1], lat=r[2], lon=r[3], kind=r[4], continent=r[5] or '', subregion=r[6] or '')
                  for r in _q(con, path, 'countries', 'SELECT iso3, name, coalesce(label_lat, centroid_lat), coalesce(label_lon, centroid_lon), ne_type, continent, subregion FROM {t}')}
-    for iso3, code, label in _q(con, path, 'country_groups', "SELECT iso3, code, label FROM {t} WHERE scheme IN ('income', 'wb_income')"):
+    for iso3, scheme, label in _q(con, path, 'country_groups', "SELECT DISTINCT iso3, scheme, label FROM {t} WHERE scheme IN ('income', 'wb_income', 'wb_region')"):
         if iso3 in countries:
-            countries[iso3].income_group = label
+            if scheme == 'wb_region':
+                countries[iso3].wb_region = label
+            else:
+                countries[iso3].income_group = label
     rows = _q(con, path, 'indicators', """
         SELECT iso3, key, value, year, source, CAST(as_of AS VARCHAR), unit FROM (
           SELECT *, row_number() OVER (PARTITION BY iso3, key ORDER BY year DESC) rn FROM {t}) WHERE rn = 1""")
@@ -260,6 +264,63 @@ def _geom_area(geom: dict) -> float:
         if poly:
             total += _ring_area_km2([tuple(p[:2]) for p in poly[0]]) - sum(_ring_area_km2([tuple(p[:2]) for p in h]) for h in poly[1:])
     return max(total, 0.0)
+
+
+def _in_ring(ring: list, x: float, y: float) -> bool:
+    inside = False
+    for (x1, y1, *_), (x2, y2, *_) in zip(ring, ring[1:] + ring[:1]):
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+            inside = not inside
+    return inside
+
+
+def geom_contains(geom: dict, lat: float, lon: float) -> bool:
+    """Ray casting on a GeoJSON Polygon or MultiPolygon (holes excluded); planar, which is fine at province scale."""
+    polys = [geom['coordinates']] if geom['type'] == 'Polygon' else geom['coordinates'] if geom['type'] == 'MultiPolygon' else []
+    return any(poly and _in_ring(poly[0], lon, lat) and not any(_in_ring(h, lon, lat) for h in poly[1:]) for poly in polys)
+
+
+@dataclass
+class Admin1:
+    """A state or province (Natural Earth 1:10m admin-1) with its population when the snapshot has one."""
+    id: str
+    iso3: str
+    name: str
+    code: str  # ISO 3166-2; not unique in Natural Earth (PH-MNL covers 17 units)
+    lat: float
+    lon: float
+    geom: str = field(repr=False, default='')
+    population: Value | None = None
+
+    @property
+    def shape(self) -> dict:
+        if not hasattr(self, '_shape'):
+            self._shape = json.loads(self.geom) if self.geom else {'type': 'None', 'coordinates': []}
+        return self._shape
+
+    def contains(self, lat: float, lon: float) -> bool:
+        return geom_contains(self.shape, lat, lon)
+
+    @property
+    def area_km2(self) -> float:
+        return _geom_area(self.shape)
+
+
+@lru_cache(maxsize=4)
+def admin1_units(path: Path | None = None) -> dict[str, Admin1]:
+    """Admin-1 units by Natural Earth id, deduplicated, with the population from `admin1_population` (Wikidata) joined
+    on the ISO 3166-2 code. A code shared by several units gets no population: the figure belongs to none of them."""
+    if path is None or not (path / 'admin1.parquet').exists():
+        return {}
+    con = duckdb.connect()
+    rows = _q(con, path, 'admin1', 'SELECT DISTINCT CAST(id AS VARCHAR), iso3, name, coalesce(iso_3166_2, \'\'), lat, lon, geometry FROM {t}')
+    shared = {}
+    for r in rows:
+        shared[r[3]] = shared.get(r[3], 0) + 1
+    pops = {code: Value(float(v), int(y) if y else None, src, as_of, 'people') for code, v, y, src, as_of in
+            _q(con, path, 'admin1_population', 'SELECT DISTINCT iso_3166_2, population, year, source, CAST(as_of AS VARCHAR) FROM {t} WHERE population IS NOT NULL')}
+    return {r[0]: Admin1(r[0], r[1], r[2], r[3], float(r[4]), float(r[5]), r[6] or '', pops.get(r[3]) if r[3] and shared[r[3]] == 1 else None)
+            for r in rows}
 
 
 @lru_cache(maxsize=4)

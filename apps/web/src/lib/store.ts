@@ -61,6 +61,8 @@ export interface WorldsimState {
   readOnly: boolean;
   /** text to place in the chat input (e.g. from a live-feed item) */
   draft: string | null;
+  /** where new runs are contained: a country, region or state label from GET /api/scopes; '' for the whole world */
+  scope: string;
 
   reset(): void;
   setTheme(t: Theme): void;
@@ -87,6 +89,7 @@ export interface WorldsimState {
   setLive(l: LiveFeed[]): void;
   setReadOnly(r: boolean): void;
   setDraft(d: string | null): void;
+  setScope(s: string): void;
 }
 
 let msgSeq = 0;
@@ -112,6 +115,7 @@ export const useStore = createStore<WorldsimState>((set, get) => ({
   live: [],
   readOnly: false,
   draft: null,
+  scope: '',
 
   reset: () => set({ ...initialRun, messages: [], chatTab: 'chat', compare: null }),
   setTheme: (theme) => {
@@ -142,6 +146,7 @@ export const useStore = createStore<WorldsimState>((set, get) => ({
   setLive: (live) => set({ live }),
   setReadOnly: (readOnly) => set({ readOnly }),
   setDraft: (draft) => set({ draft }),
+  setScope: (scope) => set({ scope }),
 
   applyServerEvent: (ev) => {
     const s = get();

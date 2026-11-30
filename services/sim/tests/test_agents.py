@@ -133,7 +133,7 @@ SCALE = {'reach_expected': 'regional', 'reach_why': 'Shaking stays within the Ma
          'analog_bands': [{'analog_id': 'analog:izmit1999', 'band': 'above', 'why': 'Larger magnitude under a bigger city.'},
                           {'analog_id': 'analog:atlantis', 'band': 'far above', 'why': 'not in the library'}],
          'branches': [{'title': 'Weak building stock', 'path': 'older housing fails', 'trigger': 'code enforcement was poor', 'likelihood': 'possible',
-                       'tails': [{'key': 'prior:theta_rich', 'side': 'lower'}, {'key': 'made_up', 'side': 'upper'}]},
+                       'tails': [{'key': 'prior:theta_shift', 'side': 'lower'}, {'key': 'made_up', 'side': 'upper'}]},
                       {'title': 'Untranslatable', 'path': 'x', 'trigger': 'y', 'likelihood': 'likely', 'tails': [{'key': 'nope', 'side': 'upper'}]}],
          'evidence': ['analog:izmit1999']}
 
@@ -145,8 +145,8 @@ def test_scale_assessor_validated(llm_on):
     hyp = agents.scale_assessor(run, llm.Budget(), audit)
     assert hyp.reach_expected == 'regional' and hyp.reach_why == 'Shaking stays within the Marmara region.'  # invented toll cut
     assert [b.analog_id for b in hyp.analog_bands] == ['izmit1999']                                       # unknown analog dropped
-    assert len(hyp.branches) == 1 and [(t.key, t.side) for t in hyp.branches[0].tails] == [('theta_rich', 'lower')]
-    assert audit[0]['role'] == 'scale' and audit[0]['ok'] and 'prior:theta_rich' in audit[0]['evidence']
+    assert len(hyp.branches) == 1 and [(t.key, t.side) for t in hyp.branches[0].tails] == [('theta_shift', 'lower')]
+    assert audit[0]['role'] == 'scale' and audit[0]['ok'] and 'prior:theta_shift' in audit[0]['evidence']
     # the engine sizes the agent's branch and scores the forecast
     run.config.spec.scale = hyp
     execute(run)
@@ -191,7 +191,7 @@ def test_stream_sends_scale_and_replays_without_calls(llm_on, monkeypatch):
 CALIBRATION = {'proposals': [
     {'key': 'prior:depth_km', 'value': 12.0, 'low': 10.0, 'high': 20.0, 'rationale': 'Marmara events are shallow crustal ruptures.', 'evidence': ['prior:depth_km']},
     {'key': 'intensity_offset', 'value': 9.0, 'low': -9.0, 'high': 9.0, 'rationale': 'Wider than allowed.', 'evidence': ['prior:intensity_offset']},
-    {'key': 'beta', 'value': 0.2, 'low': None, 'high': None, 'rationale': 'No citation.', 'evidence': ['analog:not_retrieved']},
+    {'key': 'theta_shift', 'value': 0.2, 'low': None, 'high': None, 'rationale': 'No citation.', 'evidence': ['analog:not_retrieved']},
     {'key': 'magnitude', 'value': 7.0, 'low': None, 'high': None, 'rationale': 'The user set this.', 'evidence': ['prior:depth_km']},
     {'key': 'made_up', 'value': 1.0, 'low': None, 'high': None, 'rationale': 'Not a parameter.', 'evidence': ['prior:depth_km']},
 ]}
