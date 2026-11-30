@@ -1,0 +1,305 @@
+{
+ "gdacs": {
+  "EQ": {
+   "type": "FeatureCollection",
+   "features": [
+    {
+     "type": "Feature",
+     "geometry": {
+      "type": "Point",
+      "coordinates": [
+       117.1955,
+       -10.5618
+      ]
+     },
+     "properties": {
+      "eventtype": "EQ",
+      "eventid": 1579362,
+      "episodeid": 1748829,
+      "name": "Earthquake in South Of Sumbawa, Indonesia",
+      "alertlevel": "Green",
+      "country": "South Of Sumbawa, Indonesia",
+      "fromdate": "2026-11-26T09:08:40",
+      "todate": "2026-11-26T09:08:40",
+      "datemodified": "2026-11-27T14:01:28",
+      "iso3": "",
+      "url": {
+       "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=EQ&eventid=1579362&episodeid=1748829",
+       "report": "https://www.gdacs.org/report.aspx?eventid=1579362&episodeid=1748829&eventtype=EQ",
+       "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1579362"
+      },
+      "affectedcountries": [
+       {
+        "iso2": "ID",
+        "iso3": "IDN",
+        "countryname": "Indonesia"
+       }
+      ],
+      "severitydata": {
+       "severity": 5.5,
+       "severitytext": "Magnitude 5.5M, Depth:15.139km",
+       "severityunit": "M"
+      }
+     }
+    },
+    {
+     "type": "Feature",
+     "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+       [
+        [
+         117,
+         -11
+        ],
+        [
+         118,
+         -11
+        ],
+        [
+         118,
+         -10
+        ],
+        [
+         117,
+         -11
+        ]
+       ]
+      ]
+     },
+     "properties": {
+      "eventtype": "EQ",
+      "eventid": 1579362,
+      "episodeid": 1748829,
+      "name": "Earthquake in South Of Sumbawa, Indonesia",
+      "alertlevel": "Green",
+      "country": "South Of Sumbawa, Indonesia",
+      "fromdate": "2026-11-26T09:08:40",
+      "todate": "2026-11-26T09:08:40",
+      "datemodified": "2026-11-27T14:01:28",
+      "iso3": "",
+      "url": {
+       "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=EQ&eventid=1579362&episodeid=1748829",
+       "report": "https://www.gdacs.org/report.aspx?eventid=1579362&episodeid=1748829&eventtype=EQ",
+       "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1579362"
+      },
+      "affectedcountries": [
+       {
+        "iso2": "ID",
+        "iso3": "IDN",
+        "countryname": "Indonesia"
+       }
+      ],
+      "severitydata": {
+       "severity": 5.5,
+       "severitytext": "Magnitude 5.5M, Depth:15.139km",
+       "severityunit": "M"
+      }
+     }
+    },
+    {
+     "type": "Feature",
+     "geometry": {
+      "type": "Point",
+      "coordinates": [
+       178.3801,
+       -35.8894
+      ]
+     },
+     "properties": {
+      "eventtype": "EQ",
+      "eventid": 1579796,
+      "episodeid": 1749302,
+      "name": "Earthquake in Off E. Coast Of N. Island, N.Z.",
+      "alertlevel": "Green",
+      "country": "Off E. Coast Of N. Island, N.Z.",
+      "fromdate": "2026-11-28T17:10:04",
+      "todate": "2026-11-28T17:10:04",
+      "datemodified": "2026-11-28T19:16:09",
+      "iso3": "",
+      "url": {
+       "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=EQ&eventid=1579796&episodeid=1749302",
+       "report": "https://www.gdacs.org/report.aspx?eventid=1579796&episodeid=1749302&eventtype=EQ",
+       "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1579796"
+      },
+      "affectedcountries": [],
+      "severitydata": {
+       "severity": 5.5,
+       "severitytext": "Magnitude 5.5M, Depth:10km",
+       "severityunit": "M"
+      }
+     }
+    }
+   ]
+  },
+  "FL": {
+   "type": "FeatureCollection",
+   "features": [
+    {
+     "type": "Feature",
+     "geometry": {
+      "type": "Point",
+      "coordinates": [
+       -54.6162947,
+       -20.4640173
+      ]
+     },
+     "properties": {
+      "eventtype": "FL",
+      "eventid": 1104216,
+      "episodeid": 17,
+      "name": "Flood in Brazil",
+      "alertlevel": "Green",
+      "country": "Brazil",
+      "fromdate": "2026-10-01T01:00:00",
+      "todate": "2026-11-25T01:00:00",
+      "datemodified": "2026-11-28T13:11:24",
+      "iso3": "BRA",
+      "url": {
+       "geometry": "https://www.gdacs.org/gdacsapi/api/polygons/getgeometry?eventtype=FL&eventid=1104216&episodeid=17",
+       "report": "https://www.gdacs.org/report.aspx?eventid=1104216&episodeid=17&eventtype=FL",
+       "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=FL&eventid=1104216"
+      },
+      "affectedcountries": [
+       {
+        "iso2": "BR",
+        "iso3": "BRA",
+        "countryname": "Brazil"
+       }
+      ],
+      "severitydata": {
+       "severity": 0.0,
+       "severitytext": "Magnitude 0 ",
+       "severityunit": ""
+      }
+     }
+    }
+   ]
+  }
+ },
+ "reliefweb": {
+  "totalCount": 1,
+  "count": 1,
+  "data": [
+   {
+    "id": "52345",
+    "fields": {
+     "name": "Southern Africa: Floods - Nov 2026",
+     "status": "current",
+     "glide": "FL-2026-000210-MOZ",
+     "date": {
+      "created": "2026-11-20T08:12:00+00:00",
+      "changed": "2026-11-27T15:40:11+00:00",
+      "event": "2026-11-18T00:00:00+00:00"
+     },
+     "country": [
+      {
+       "id": 165,
+       "name": "Mozambique",
+       "iso3": "moz",
+       "primary": true
+      },
+      {
+       "id": 249,
+       "name": "Malawi",
+       "iso3": "mwi"
+      }
+     ],
+     "type": [
+      {
+       "id": 4611,
+       "name": "Flood",
+       "code": "FL",
+       "primary": true
+      },
+      {
+       "id": 4624,
+       "name": "Flash Flood",
+       "code": "FF"
+      }
+     ],
+     "url_alias": "https://reliefweb.int/disaster/fl-2026-000210-moz"
+    }
+   }
+  ]
+ },
+ "who_don": {
+  "value": [
+   {
+    "Id": "a7f77226-d760-4fb3-b32d-45c0bbc72c54",
+    "DonId": "2026-DON629",
+    "UrlName": "2026-DON629",
+    "Title": "Influenza A(H5N1) - United States of America",
+    "OverrideTitle": "Influenza A(H5N1) - United States of America",
+    "PublicationDate": "2026-11-24T10:52:39Z",
+    "LastModified": "2026-11-27T18:47:09Z"
+   },
+   {
+    "Id": "2393a7eb-0b82-4096-bcc0-be1db2f3828a",
+    "DonId": "2026-DON628",
+    "UrlName": "2026-DON628",
+    "Title": "Circulating vaccine-derived poliovirus type 1 \u2013 Syrian Arab Republic",
+    "OverrideTitle": "Circulating vaccine-derived poliovirus type 1 \u2013 Syrian Arab Republic",
+    "PublicationDate": "2026-11-23T15:53:09Z",
+    "LastModified": "2026-11-23T15:56:38Z"
+   }
+  ]
+ },
+ "usgs": {
+  "type": "FeatureCollection",
+  "metadata": {
+   "generated": 1795903337000,
+   "url": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_month.geojson",
+   "title": "USGS Significant Earthquakes, Past Month",
+   "status": 200,
+   "api": "2.8.2",
+   "count": 15
+  },
+  "features": [
+   {
+    "type": "Feature",
+    "id": "ci41581512",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      -118.47033,
+      33.852,
+      12.75
+     ]
+    },
+    "properties": {
+     "mag": 4.5,
+     "place": "7 km WSW of Manhattan Beach, CA",
+     "time": 1795894881010,
+     "updated": 1795902453431,
+     "url": "https://earthquake.usgs.gov/earthquakes/eventpage/ci41581512",
+     "alert": "green",
+     "title": "M 4.5 - 7 km WSW of Manhattan Beach, CA",
+     "type": "earthquake"
+    }
+   },
+   {
+    "type": "Feature",
+    "id": "ci41581136",
+    "geometry": {
+     "type": "Point",
+     "coordinates": [
+      -118.45983,
+      33.85717,
+      12.82
+     ]
+    },
+    "properties": {
+     "mag": 5.01,
+     "place": "5 km SW of Manhattan Beach, CA",
+     "time": 1795887029730,
+     "updated": 1795902044133,
+     "url": "https://earthquake.usgs.gov/earthquakes/eventpage/ci41581136",
+     "alert": "green",
+     "title": "M 5.0 - 5 km SW of Manhattan Beach, CA",
+     "type": "earthquake"
+    }
+   }
+  ]
+ }
+}
