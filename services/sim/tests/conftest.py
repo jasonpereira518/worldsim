@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 import duckdb
+import pytest
 
 ROOT = Path(tempfile.mkdtemp(prefix='worldsim-fixture-'))
 SNAP = ROOT / 'fixture'
@@ -81,3 +82,17 @@ _write(con, 'company_financials', f'company_id VARCHAR, metric VARCHAR, value DO
 _write(con, 'catalog', 'id VARCHAR, name VARCHAR, source VARCHAR, as_of DATE, license VARCHAR, confidence VARCHAR, fetch_status VARCHAR',
        [dict(id='fixture', name='Test fixture snapshot', source='test fixture', as_of='2026-10-01', license='test', confidence='medium', fetch_status='live')])
 (SNAP / 'manifest.json').write_text(json.dumps({'snapshot_id': 'fixture'}))
+
+
+@pytest.fixture(autouse=True)
+def no_real_anthropic(monkeypatch):
+    """Tests never reach the real Anthropic client: one that turns the LLM on must install a fake (test_agents' llm_on,
+    test_research's fake). Without this, a test that forgets would spend money on a machine with credentials and fail
+    only in CI, where there are none."""
+    from types import SimpleNamespace
+    from worldsim import llm
+
+    def refuse(**kwargs):
+        raise AssertionError('a test reached the real Anthropic client: install a fake client first')
+    messages = SimpleNamespace(create=refuse)
+    monkeypatch.setattr(llm, '_client', SimpleNamespace(messages=messages, beta=SimpleNamespace(messages=messages)))

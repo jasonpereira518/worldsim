@@ -137,6 +137,7 @@ def test_researcher_writes_findings_the_calibrator_can_cite(fake):
 
 
 def test_a_whole_world_run_has_no_research_and_unchanged_inputs(fake):
+    fake()  # the scripted client refuses intake, so parsing takes the rule-based path
     run = prepare(make_config(parse_prompt('A magnitude 7.3 quake hits Tokyo', world()), 1, 'w', 'fixture'))
     assert 'scope' not in agents.scenario_brief(run) and 'research' not in agents.scenario_brief(run)
 
