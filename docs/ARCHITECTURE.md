@@ -30,9 +30,9 @@ services/sim/             M2–M5  FastAPI simulation service (Python 3.13, NumP
   worldsim/prompts/       versioned prompt files; tests/ (unit, contract, module, golden runs, backtests)
 data/pipeline/            M1   Python ETL (stdlib + DuckDB): one job per source → validated Parquet snapshot, catalog with provenance
   schema.sql              logical schema = data contract (NOT NULL provenance, ISO3/range CHECKs)
-  jobs/                   naturalearth.py, worldbank.py, companies.py (Wikidata, GLEIF, SEC EDGAR)
-  tests/                  test_loader.py (offline), test_contracts.py (per source, latest snapshot)
-data/snapshots/<date>/    *.parquet + manifest.json; LATEST names the current snapshot (generated, gitignored)
+  jobs/                   naturalearth.py, worldbank.py, companies.py (Wikidata, GLEIF, SEC EDGAR), feeds.py (GDACS, ReliefWeb, WHO DON, USGS → events_now)
+  tests/                  test_loader.py (offline, recorded feed fixtures in fixtures/), test_contracts.py (per source, latest snapshot)
+data/snapshots/<date>/    *.parquet + manifest.json; LATEST names the current snapshot; unchanged tables are hardlinks (generated, gitignored)
 data/cache/               last good response per request, the fallback when a source is down (gitignored)
 apps/web/src/lib/data/    store.ts (DuckDB over the latest snapshot), types.ts (read API contracts)
 docs/                     this file, DESIGN.md, DEMO-M0.md … DEMO-M5.md
@@ -184,7 +184,7 @@ Acceptance
 
 ### M1 as built
 
-`python -m pipeline run` (in `data/`) runs seven jobs, one per source, and publishes snapshot `data/snapshots/<YYYY-MM-DD>/`:
+`python -m pipeline run` (in `data/`) runs eleven jobs, one per source, and publishes snapshot `data/snapshots/<YYYY-MM-DD>/`:
 
 | Job (catalog id) | Source · license | Tables | Rows (2026-10-20) |
 |---|---|---|---|
@@ -195,16 +195,21 @@ Acceptance
 | `wikidata_companies` | Wikidata · CC0 | `companies`, `company_sites` (HQ with coordinates) | 500 companies; 499 with headcount, 498 with HQ coordinates, 483 with a ticker |
 | `gleif_lei` | GLEIF · CC0 | `company_legal`, `company_sites` (HQ and legal addresses) | 421 legal entities (the companies with an LEI on Wikidata) |
 | `sec_edgar_companyfacts` | SEC EDGAR · public domain | `company_financials` (revenue, net income, cash, long-term debt, headcount; latest annual filing) | 2,500 rows: revenue for 185 of the 225 companies with a CIK; the rest labeled missing with a reason |
+| `gdacs_events` | GDACS (EU JRC) · attribution | `events_now`: current earthquakes, cyclones, floods, volcanoes, droughts, wildfires with alert level and severity | 13 rows on 2026-11-28 (partial: the drought list timed out) |
+| `reliefweb_disasters` | ReliefWeb (UN OCHA) · attribution | `events_now`: disasters with status alert or current, one row per affected country | needs `RELIEFWEB_APPNAME`; unavailable without it |
+| `who_don` | WHO Disease Outbreak News · attribution | `events_now`: the 10 latest outbreak notices (country only in the title, so iso3 is empty) | 10 |
+| `usgs_significant` | USGS · public domain | `events_now`: significant earthquakes of the past 30 days, magnitude and PAGER alert | 15 |
 
 - **Provenance and contract.** Every row carries `source, as_of, confidence, license, retrieved`. `schema.sql` enforces it (NOT NULL, CHECKs on ISO3, confidence, coordinate ranges, "value or missing_reason"); a violating snapshot is never published. `pytest` contract tests then check coverage and plausible ranges per source.
 - **Missing, never guessed.** Indicators are stored only where observed; the API lists unobserved keys in `missing`. GLEIF and EDGAR are joined only on the LEI and CIK recorded in Wikidata (no name matching); a company without one gets explicit `missing` entries with the reason.
 - **Freshness.** Each request is cached (`data/cache/`). If a live fetch fails the job uses the last good copy and reports `cached`; if some records have neither it reports `partial`; with nothing at all it is `unavailable` and its tables are empty. The catalog stores the status, retrieval time and refresh window (`max_age_days`); `/api/data/catalog` and `python -m pipeline status` flag stale entries. Schedule `python -m pipeline run` (cron, or a CI job) as the freshness job.
+- **Daily refresh.** `python -m pipeline run --refresh feeds` reruns only the four feed jobs (`--refresh` takes job ids or groups; jobs that share `ctx` or a table, such as Natural Earth, Wikidata, GLEIF and EDGAR, always rerun together). The new snapshot is today's date; every other table is a hardlink (`os.link`) to LATEST's Parquet file, so a daily snapshot costs only the feeds and every snapshot can be kept for exact replay. Catalog entries and manifest jobs of carried sources are copied over; `manifest.json` lists `refreshed` tables and `carried` tables with the snapshot that built them. A carried table whose schema changed in `schema.sql` stops the refresh (run a full `run` then). `run` exits 1 while any source is stale or unavailable (ReliefWeb without an appname counts), so in cron chain the next step with `;`, not `&&`: `cd data && .venv/bin/python -m pipeline run --refresh feeds; <brief builder>`.
 - **Read path.** `apps/web/src/lib/data/store.ts` opens the Parquet files of `data/snapshots/LATEST` with DuckDB (`@duckdb/node-api`, server-external) and re-points its views when LATEST changes, so a new snapshot is live without a restart.
 
 Deviations from the plan above, with the reason:
 
 1. **No Postgres/PostGIS yet.** No Postgres in the dev environment, so the store is Parquet + DuckDB for every table (the brief's stated fallback). `schema.sql` is Postgres-portable (swap `regexp_full_match` for `~`, GeoJSON text for `geometry`); move entities to Postgres/PostGIS when the FastAPI service needs spatial queries or writes (M2+).
-2. **No Dagster.** Seven plain job functions and a CLI; dependencies between jobs are explicit (`ctx`). Revisit if jobs need independent schedules.
+2. **No Dagster.** Eleven plain job functions and a CLI; dependencies between jobs are explicit (`ctx`). Revisit if jobs need independent schedules.
 3. **UN WPP via WDI.** Age structure uses the WPP five-year band shares that WDI republishes (`SP.POP.<band>.FE/MA.5Y`) × female/male totals, not a WPP bulk download.
 4. **Company selection.** The ~500 are the listed, non-dissolved companies with the most employees on Wikidata, plus the 11 reference-walkthrough companies. Forbes Global 2000 is not openly licensed. Financials stay in the reported currency (no FX conversion yet).
 5. **Admin-1 at 1:10m.** The 1:50m admin-1 layer covers only a handful of countries. Conversely, Gibraltar (GIB) has World Bank data but no 1:50m admin-0 shape, so `/api/data/countries/GIB` is a 404 until boundaries move to 1:10m.

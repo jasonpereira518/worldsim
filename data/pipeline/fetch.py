@@ -28,10 +28,11 @@ def now_iso() -> str:
 class Fetcher:
     """One per job. Tracks whether every response was live or some came from cache."""
 
-    def __init__(self, job_id: str, offline: bool = False, min_interval: float = 0.0):
+    def __init__(self, job_id: str, offline: bool = False, min_interval: float = 0.0, timeout: float = 120):
         self.job_id = job_id
         self.offline = offline
         self.min_interval = min_interval  # seconds between live requests (rate limits)
+        self.timeout = timeout  # seconds per attempt; four attempts per request
         self.status = 'live'
         self.retrieved: str | None = None  # oldest retrieval time among responses used
         self.errors: list[str] = []
@@ -53,7 +54,7 @@ class Fetcher:
             req = urllib.request.Request(url, data=body, headers={'User-Agent': USER_AGENT, 'Accept': 'application/json', **headers})
             backoff = 2 ** (attempt + 1)
             try:
-                with urllib.request.urlopen(req, timeout=120) as r:
+                with urllib.request.urlopen(req, timeout=self.timeout) as r:
                     return decode(r.read())
             except urllib.error.HTTPError as e:
                 if e.code == 404:

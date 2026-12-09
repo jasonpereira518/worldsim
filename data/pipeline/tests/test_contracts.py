@@ -10,7 +10,9 @@ from pipeline.store import latest, parquet
 SNAP = latest()
 pytestmark = pytest.mark.skipif(SNAP is None, reason='no snapshot yet: run `python -m pipeline run`')
 PROVENANCE = ['source', 'as_of', 'confidence', 'license', 'retrieved']
-TABLES = ['catalog', 'countries', 'country_groups', 'indicators', 'admin1', 'companies', 'company_legal', 'company_sites', 'company_financials']
+TABLES = ['catalog', 'countries', 'country_groups', 'indicators', 'admin1', 'companies', 'company_legal', 'company_sites', 'company_financials',
+          'events_now']
+FEEDS = {'gdacs_events': 'gdacs', 'reliefweb_disasters': 'reliefweb', 'who_don': 'who_don', 'usgs_significant': 'usgs'}
 
 
 def sql(q: str):
@@ -33,7 +35,7 @@ def test_every_row_has_provenance(table):
 def test_catalog_lists_every_source():
     rows = {r[0]: r[1:] for r in sql('SELECT id, license, confidence, fetch_status, as_of FROM {catalog}')}
     assert set(rows) >= {'ne_admin0_50m', 'ne_admin1_10m', 'wb_wdi', 'wb_classification', 'wikidata_companies', 'gleif_lei',
-                         'sec_edgar_companyfacts', 'ne_populated_places_50m'}
+                         'sec_edgar_companyfacts', 'ne_populated_places_50m', *FEEDS}
     for id_, (license_, confidence, status, as_of) in rows.items():
         assert license_ and confidence, id_
         assert status == 'unavailable' or as_of is not None, id_
@@ -120,3 +122,19 @@ def test_company_financials():
     rev = sql("SELECT value, unit, form, period_end FROM {company_financials} WHERE company_id = 'apple' AND metric = 'revenue'")[0]
     assert 2e11 < rev[0] < 1e12 and rev[1] == 'USD' and rev[2].startswith('10-K') and str(rev[3]) >= '2024-09-01'
     assert sql("SELECT count(*) FROM {company_financials} WHERE metric = 'revenue' AND value <= 0")[0][0] == 0
+
+
+# Live feeds (GDACS, ReliefWeb, WHO DON, USGS)
+def test_events_now():
+    status = dict(sql('SELECT id, fetch_status FROM {catalog}'))
+    counts = dict(sql('SELECT source_id, count(*) FROM {events_now} GROUP BY 1'))
+    for job, source_id in FEEDS.items():
+        assert (counts.get(source_id, 0) > 0) == (status[job] != 'unavailable'), f'{job}: {status[job]}, {counts.get(source_id, 0)} rows'
+    assert sql("SELECT error FROM {catalog} WHERE id = 'reliefweb_disasters' AND fetch_status = 'unavailable' AND error IS NULL") == []
+    # one row per (event, country): no duplicates, NULL iso3 included
+    assert sql("SELECT id, iso3 FROM {events_now} GROUP BY id, iso3 HAVING count(*) > 1") == []
+    assert sql("SELECT count(*) FROM {events_now} WHERE iso3 IS NOT NULL AND iso3 NOT IN (SELECT iso3 FROM {countries})")[0][0] <= 3
+    # nothing starts after it was retrieved, and the USGS window is the past 30 days
+    assert sql("SELECT count(*) FROM {events_now} WHERE started_at > retrieved + INTERVAL 1 DAY")[0][0] == 0
+    assert sql("SELECT count(*) FROM {events_now} WHERE source_id = 'usgs' AND started_at < retrieved - INTERVAL 32 DAY")[0][0] == 0
+    assert sql("SELECT count(*) FROM {events_now} WHERE source_id = 'usgs' AND (magnitude IS NULL OR lat IS NULL)")[0][0] == 0
