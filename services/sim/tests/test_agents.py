@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from sse import lines
 from worldsim import agents, llm
 from worldsim.engine import execute, make_config, prepare
 from worldsim.parse import parse_prompt
@@ -133,7 +134,7 @@ SCALE = {'reach_expected': 'regional', 'reach_why': 'Shaking stays within the Ma
          'analog_bands': [{'analog_id': 'analog:izmit1999', 'band': 'above', 'why': 'Larger magnitude under a bigger city.'},
                           {'analog_id': 'analog:atlantis', 'band': 'far above', 'why': 'not in the library'}],
          'branches': [{'title': 'Weak building stock', 'path': 'older housing fails', 'trigger': 'code enforcement was poor', 'likelihood': 'possible',
-                       'tails': [{'key': 'prior:theta_rich', 'side': 'lower'}, {'key': 'made_up', 'side': 'upper'}]},
+                       'tails': [{'key': 'prior:theta_shift', 'side': 'lower'}, {'key': 'made_up', 'side': 'upper'}]},
                       {'title': 'Untranslatable', 'path': 'x', 'trigger': 'y', 'likelihood': 'likely', 'tails': [{'key': 'nope', 'side': 'upper'}]}],
          'evidence': ['analog:izmit1999']}
 
@@ -145,8 +146,8 @@ def test_scale_assessor_validated(llm_on):
     hyp = agents.scale_assessor(run, llm.Budget(), audit)
     assert hyp.reach_expected == 'regional' and hyp.reach_why == 'Shaking stays within the Marmara region.'  # invented toll cut
     assert [b.analog_id for b in hyp.analog_bands] == ['izmit1999']                                       # unknown analog dropped
-    assert len(hyp.branches) == 1 and [(t.key, t.side) for t in hyp.branches[0].tails] == [('theta_rich', 'lower')]
-    assert audit[0]['role'] == 'scale' and audit[0]['ok'] and 'prior:theta_rich' in audit[0]['evidence']
+    assert len(hyp.branches) == 1 and [(t.key, t.side) for t in hyp.branches[0].tails] == [('theta_shift', 'lower')]
+    assert audit[0]['role'] == 'scale' and audit[0]['ok'] and 'prior:theta_shift' in audit[0]['evidence']
     # the engine sizes the agent's branch and scores the forecast
     run.config.spec.scale = hyp
     execute(run)
@@ -167,7 +168,7 @@ def test_stream_sends_scale_and_replays_without_calls(llm_on, monkeypatch):
         out = []
         with c.stream('GET', f'/runs/{rid}/stream') as s:
             kind = None
-            for line in s.iter_lines():
+            for line in lines(s):
                 if line.startswith('event: '):
                     kind = line[7:]
                 elif line.startswith('data: ') and kind == 'scale':
@@ -179,8 +180,8 @@ def test_stream_sends_scale_and_replays_without_calls(llm_on, monkeypatch):
     assert first[-1]['hypothesis']['reach_expected'] == 'regional'
     saved = c.get(f'/runs/{rid}').json()['spec']
     assert saved['scale']['reach_expected'] == 'regional'
-    lines = api.audit_path(rid).read_text().splitlines()
-    roles_logged = [json.loads(l)['role'] for l in lines]  # setup roles finish in either order
+    audit_lines = api.audit_path(rid).read_text().splitlines()
+    roles_logged = [json.loads(l)['role'] for l in audit_lines]  # setup roles finish in either order
     assert roles_logged[:2] == ['intake', 'researcher'] and sorted(roles_logged[2:4]) == ['actors', 'calibrator'] and roles_logged[4] == 'scale'
     roles = dict(fake.by_role)
     api.CACHE.clear()  # force a fresh prepare from the saved config
@@ -191,7 +192,7 @@ def test_stream_sends_scale_and_replays_without_calls(llm_on, monkeypatch):
 CALIBRATION = {'proposals': [
     {'key': 'prior:depth_km', 'value': 12.0, 'low': 10.0, 'high': 20.0, 'rationale': 'Marmara events are shallow crustal ruptures.', 'evidence': ['prior:depth_km']},
     {'key': 'intensity_offset', 'value': 9.0, 'low': -9.0, 'high': 9.0, 'rationale': 'Wider than allowed.', 'evidence': ['prior:intensity_offset']},
-    {'key': 'beta', 'value': 0.2, 'low': None, 'high': None, 'rationale': 'No citation.', 'evidence': ['analog:not_retrieved']},
+    {'key': 'theta_shift', 'value': 0.2, 'low': None, 'high': None, 'rationale': 'No citation.', 'evidence': ['analog:not_retrieved']},
     {'key': 'magnitude', 'value': 7.0, 'low': None, 'high': None, 'rationale': 'The user set this.', 'evidence': ['prior:depth_km']},
     {'key': 'made_up', 'value': 1.0, 'low': None, 'high': None, 'rationale': 'Not a parameter.', 'evidence': ['prior:depth_km']},
 ]}
@@ -238,7 +239,7 @@ def test_setup_step_streams_and_replays(llm_on, monkeypatch):
         out = []
         with c.stream('GET', f'/runs/{rid}/stream') as s:
             kind = None
-            for line in s.iter_lines():
+            for line in lines(s):
                 if line.startswith('event: '):
                     kind = line[7:]
                 elif line.startswith('data: ') and kind in ('agent', 'spec', 'frame'):
@@ -326,7 +327,7 @@ def test_stream_replans_once(llm_on, monkeypatch):
 
     def roles():
         with c.stream('GET', f'/runs/{rid}/stream') as s:
-            return [json.loads(l[6:])['agent'] for l in s.iter_lines() if l.startswith('data: {"type":"agent"')]
+            return [json.loads(l[6:])['agent'] for l in lines(s) if l.startswith('data: {"type":"agent"')]
     first = roles()
     assert [a['status'] for a in first if a['role'] == 'replan'] == ['running', 'done']
     saved = json.loads((api.RUNS_DIR / f'{rid}.json').read_text())
@@ -350,7 +351,7 @@ def test_reporter_and_critic_stored_for_replay(llm_on, monkeypatch):
     c = TestClient(api.app)
     rid = c.post('/runs', json={'prompt': 'A magnitude 8.1 quake hits Istanbul'}).json()['run_id']
     with c.stream('GET', f'/runs/{rid}/stream') as s:
-        report = next(json.loads(l[6:])['report'] for l in s.iter_lines() if l.startswith('data: {"type":"report"'))
+        report = next(json.loads(l[6:])['report'] for l in lines(s) if l.startswith('data: {"type":"report"'))
     assert report['headline_generator'] == 'template'                       # invented number: the template headline stands
     assert report['scale']['narrative'] == 'The quake stays within one region.'
     assert [f['text'] for f in report['confidence']['flags'] if f['generator'] == 'llm'] == ['Aftershocks are not modeled.']

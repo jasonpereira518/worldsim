@@ -62,6 +62,21 @@ def test_financial_rows_need_a_value_or_a_reason(tmp_path):
     build_snapshot('ok', {'company_financials': [{**row, 'missing_reason': 'not an SEC filer'}]}, {}, root=tmp_path)
 
 
+def test_admin1_population_picks_the_preferred_then_latest_statement(tmp_path):
+    from pipeline.jobs.admin1_population import pick
+    R = lambda code, item, pop, date='', rank='ontology#NormalRank': {'code': code, 'item': item, 'pop': pop, 'date': date, 'rank': rank}
+    got = pick([R('US-CA', 'Q99', '39538223', '2020-04-01T00:00:00Z'), R('US-CA', 'Q99', '37253956', '2010-04-01T00:00:00Z'),
+                R('JP-13', 'Q1490', '14047594', '2020-10-01T00:00:00Z'), R('JP-13', 'Q1490', '13000000', '2015-01-01T00:00:00Z', 'ontology#PreferredRank'),
+                R('XX-1', 'Q5', 'not a number')])
+    assert got['US-CA'] == {'qid': 'Q99', 'population': 39538223.0, 'year': 2020}
+    assert got['JP-13']['population'] == 13000000.0  # preferred rank wins over a newer normal-rank value
+    assert 'XX-1' not in got
+    row = {'iso_3166_2': 'US-NV', 'qid': None, 'population': None, 'year': None, 'missing_reason': None, **P}
+    with pytest.raises(ValueError, match='admin1_population'):  # a value or a reason
+        build_snapshot('bad', {'admin1_population': [row]}, {}, root=tmp_path)
+    build_snapshot('ok', {'admin1_population': [{**row, 'missing_reason': 'no population statement'}]}, {}, root=tmp_path)
+
+
 def test_centroid():
     assert centroid(SQUARE) == (1.0, 1.0)
     holed = {'type': 'Polygon', 'coordinates': [SQUARE['coordinates'][0], [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]]}

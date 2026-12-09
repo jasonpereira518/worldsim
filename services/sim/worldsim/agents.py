@@ -135,9 +135,20 @@ def scale_assessor(run, budget: llm.Budget | None = None, audit: list | None = N
     user = json.dumps({'title': spec.title, 'prompt': spec.prompt, 'event_type': spec.event_type, 'module': mod.name,
                        'origin': f'{spec.origin.name}, {spec.origin.country}' if spec.origin else 'global', 'start_date': spec.start_date,
                        'horizon_days': spec.horizon_days, 'mechanisms': spec.mechanisms, 'headline_outcome': f'{name} ({unit})',
-                       'plausibility': spec.plausibility.verdict if spec.plausibility else 'not assessed', **research_brief(run)}, indent=1)
+                       'plausibility': spec.plausibility.verdict if spec.plausibility else 'not assessed', **research_brief(run),
+                       **place_brief(spec, mod.contained)}, indent=1)
     out = run_role('scale', user, SCALE_SCHEMA, ev, budget, audit)
     return validate_scale(out, run, user + ' ' + ev.text()) if out else None
+
+
+def place_brief(spec: ScenarioSpec, contained: bool) -> dict:
+    """The scope, for every role's input (the researcher's too, so it researches the place). Empty for a whole-world run, so its inputs (and
+    cached answers) are unchanged."""
+    if spec.scope is None:
+        return {}
+    how = 'only this place is simulated' if contained else 'the model runs on the world; only this place is shown'
+    out: dict = {'scope': f'{spec.scope.label} ({how})'}
+    return out
 
 
 def scenario_brief(run) -> dict:
@@ -145,7 +156,7 @@ def scenario_brief(run) -> dict:
     return {'title': spec.title, 'prompt': spec.prompt, 'event_type': spec.event_type, 'module': run.module.name,
             'origin': f'{spec.origin.name}, {spec.origin.country} ({spec.origin.iso3})' if spec.origin else 'global',
             'start_date': spec.start_date, 'horizon_days': spec.horizon_days, 'actors': spec.actors, 'mechanisms': spec.mechanisms,
-            **research_brief(run)}
+            **research_brief(run), **place_brief(spec, run.module.contained)}
 
 
 def dossier(run) -> list[Finding]:
@@ -359,6 +370,8 @@ def clusters(run, ev: Evidence) -> list[dict]:
     out = []
     for cid in (['origin'] if run.config.spec.origin else []) + [f'group:{g}' for g in groups]:
         mask = scope_mask(ctx, cid)
+        if not mask.any():  # an income group with no country in a scoped run
+            continue
         cs = [w.countries[ctx.iso3[i]] for i in np.flatnonzero(mask) if ctx.iso3[i] in w.countries]
         pop = sum(ctx.c_pop[i] for i in np.flatnonzero(mask))
         data = {'countries': len(cs), 'population': round(float(pop))}

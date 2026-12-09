@@ -11,12 +11,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import T0, ENGINE_VERSION, agents, llm
 from .chat import handle_chat
-from .engine import ENSEMBLE, Run, bands, finish, frames, make_config, prepare
+from .engine import ENSEMBLE, Run, bands, finish, frames, make_config, prepare, shown_personas
 from .models import AgentStep, Intervention, RunConfig, ScenarioSpec
 from .parse import parse_prompt
 from .scale import calibration_record
@@ -49,6 +49,25 @@ class CreateRun(BaseModel):
     branch_at: int | None = None
     interventions: list[Intervention] | None = None
     label: str | None = Field(default=None, max_length=80)
+    scope: str | None = Field(default=None, max_length=120)  # a country, region or state (GET /scopes); none = the world
+
+
+class ScopeError(ValueError):
+    """A scope the service cannot simulate; the message tells the user what to pick instead."""
+
+
+def resolve(text: str | None, w):
+    from .geo import WORLD, resolve_scope
+    from .world import admin1_units
+    scope, candidates = resolve_scope(text, w)
+    if scope is None and candidates:
+        raise ScopeError(f'"{text}" could mean several places: {", ".join(candidates)}. Pick one from the list.')
+    if scope is None and (text or '').strip().lower() not in WORLD:
+        raise ScopeError(f'"{text}" is not a country, region or state in the data snapshot. Pick one from the list.')
+    if scope and scope.kind == 'admin1' and not admin1_units(w.path)[scope.admin1_id].population:
+        country = w.countries[scope.iso3[0]].name if scope.iso3[0] in w.countries else scope.iso3[0]
+        raise ScopeError(f'The data snapshot has no population figure for {scope.label}; pick {country} instead.')
+    return scope
 
 
 def save_config(cfg: RunConfig, overrides: dict, agent_state: dict | None = None) -> None:
@@ -111,7 +130,7 @@ def create(body: CreateRun) -> RunConfig:
         seed = parent.seed if body.seed is None else body.seed
         label = body.label or body.prompt[:80]
     else:
-        spec = parse_prompt(body.prompt, w, body.answers, budget=llm.Budget(), audit=audit)
+        spec = parse_prompt(body.prompt, w, body.answers, budget=llm.Budget(), audit=audit, scope=resolve(body.scope, w))
         seed = body.seed if body.seed is not None else fnv1a(body.prompt + json.dumps(body.answers or {}, sort_keys=True))
         label = body.label
     if overrides.get('horizon_days'):
@@ -253,8 +272,18 @@ def health():
 
 @app.post('/runs', status_code=201)
 def post_run(body: CreateRun):
-    cfg = create(body)
+    try:
+        cfg = create(body)
+    except ScopeError as e:  # the user picked or typed a place the service cannot simulate
+        return JSONResponse({'error': str(e)}, status_code=400)
     return {'run_id': cfg.run_id, 'spec': cfg.spec.model_dump(by_alias=True), 'parent_run_id': cfg.parent_run_id}
+
+
+@app.get('/scopes')
+def scopes():
+    """The places a run can be limited to: countries, regions, and states or provinces with a population figure."""
+    from .geo import scope_options
+    return scope_options(world())
 
 
 @app.get('/runs')
@@ -305,7 +334,7 @@ def stream(run_id: str):
 
     def body():
         try:
-            yield sse('personas', {'personas': [p.model_dump() for p in run.personas]})
+            yield sse('personas', {'personas': [p.model_dump() for p in shown_personas(run)]})
             m = run.module
             yield sse('meta', {'meta': {'run_id': run.config.run_id, 'module': m.name, 'key_metric': m.key_metric, 'key_unit': m.key_unit,
                                         'persona_metric': {'name': m.persona_metric[0], 'unit': m.persona_metric[1]},

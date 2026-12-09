@@ -161,6 +161,22 @@ export interface ScenarioSpec {
   /** actors' conditional decisions (thresholds, lags and durations are priors pol_<id>_*) */
   policies?: Policy[];
   behavior?: CrowdStance[];
+  /** where the run is contained; absent or null for the whole world */
+  scope?: Scope | null;
+}
+
+/** Where a run is contained: its countries and, for a state or province, its admin-1 unit (ISO 3166-2). */
+export interface Scope {
+  kind: 'country' | 'region' | 'admin1';
+  label: string;
+  iso3: string[];
+  admin1_id?: string | null;
+}
+
+/** One option of the "Where" picker (GET /api/scopes). */
+export interface ScopeOption {
+  label: string;
+  kind: Scope['kind'];
 }
 
 export type StanceLabel = 'much lower' | 'lower' | 'typical' | 'higher' | 'much higher';
@@ -475,6 +491,16 @@ export interface Report {
   scale?: ScaleReport | null;
   decisions?: Decisions | null;
   research?: Finding[];
+  /** the scoped place: what was simulated and its population basis (null for a whole-world run) */
+  place?: ReportPlace | null;
+}
+
+export interface ReportPlace {
+  scope: Scope;
+  /** false for trade: the model runs on the world and only the place is shown */
+  contained: boolean;
+  people: number;
+  basis: string;
 }
 
 /** Who decided what: actor policies, how often each fired across the ensemble, and the re-plan round's effect. */

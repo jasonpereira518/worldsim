@@ -1,19 +1,38 @@
 """Earthquake: intensity attenuation → fatalities (PAGER-style), injuries, displacement, outages, losses, recovery.
 
-Data used: population by location, GDP per capita (vulnerability and exposed capital). Hazard and vulnerability
-parameters are priors. Known limit: population outside listed cities sits at the country label point, so exposure
-far from cities is approximate until gridded population (WorldPop/GHSL) is ingested.
+Data used: population by location, USGS PAGER's fatality curve per country (pager_fatality.json, from
+scripts/pager_fatality.py), GDP per capita (damage and exposed capital). Hazard parameters are priors. Known limits:
+population outside listed cities sits at the country label point, so exposure far from cities is approximate until
+gridded population (WorldPop/GHSL) is ingested; fire following the quake is not modeled.
 """
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 
 from ..world import haversine_km
 from .base import STATUS, TRAITS, Context, Module, Prior, Trajectory, fire_policies, monotone
 
-PAGER = 'Jaiswal & Wald (2010), USGS PAGER empirical fatality model: rate = Φ(ln(MMI/θ)/β); θ approximated from GDP per capita here'
+CURVES = json.loads((Path(__file__).resolve().parents[1] / 'pager_fatality.json').read_text())
+PAGER = (f'Jaiswal & Wald (2010), USGS PAGER empirical fatality model v2.2: rate = Φ(ln(MMI/θ)/β), θ and β fitted per country '
+         f'or per region ({CURVES["url"]})')
+CURVE_ALIAS = {'XKX': 'SRB'}  # PAGER predates Kosovo's code; its earthquakes sit under Serbia's
+# fitted: minimizes mean |log10(simulated / recorded deaths)| over the six backtests (0.26 on snapshot 2026-11-30 with UN
+# city populations, against 0.50 for the GDP-based curve it replaced); a uniform shift cannot follow basin amplification
+# (Tokyo's Kanto basin shakes harder)
+PAGER_SHIFT = 0.75
+
+
+def country_curves(iso3: list[str]) -> tuple[np.ndarray, np.ndarray]:
+    """θ and β per country from PAGER; a country without a curve takes the median of the curves fitted in-country."""
+    c = CURVES['countries']
+    fits = [v for v in c.values() if v[2] == 'InCountry']
+    median = (float(np.median([v[0] for v in fits])), float(np.median([v[1] for v in fits])))
+    pairs = [c.get(CURVE_ALIAS.get(i, i), median) for i in iso3]
+    return np.array([float(p[0]) for p in pairs]), np.array([float(p[1]) for p in pairs])
 BATH = 'Båth (1965): largest aftershock ≈ mainshock magnitude − 1.2'
 _erf = np.vectorize(math.erf)
 
@@ -44,18 +63,19 @@ def exposure(ctx: Context, density: float) -> dict:
     lat, lon, pop, loc, c, rad = [], [], [], [], [], []
     units: dict[str, list] = {}
     for iso3, name, la, lo, area in admin1(ctx.world.path):
-        units.setdefault(iso3, []).append((la, lo, area))
+        units.setdefault(iso3, []).append((la, lo, area, name))
     for i in range(ctx.L):
         if ctx.loc_urban[i]:
             lat.append(ctx.loc_lat[i]); lon.append(ctx.loc_lon[i]); pop.append(ctx.loc_pop[i]); loc.append(i); c.append(ctx.loc_c[i])
             rad.append(math.sqrt(ctx.loc_pop[i] / (math.pi * density)))
             continue
-        us = [u for u in units.get(ctx.iso3[ctx.loc_c[i]], []) if u[2] > 0]
+        own = ctx.pop.locations[i].admin1  # set on the "Rest of <state>" location of a state-scoped run: stay inside it
+        us = [u for u in units.get(ctx.iso3[ctx.loc_c[i]], []) if u[2] > 0 and (not own or u[3] == own)]
         total = sum(u[2] for u in us)
         if not us or total <= 0:
             lat.append(ctx.loc_lat[i]); lon.append(ctx.loc_lon[i]); pop.append(ctx.loc_pop[i]); loc.append(i); c.append(ctx.loc_c[i]); rad.append(0.0)
             continue
-        for la, lo, area in us:
+        for la, lo, area, _ in us:
             lat.append(la); lon.append(lo); pop.append(ctx.loc_pop[i] * area / total); loc.append(i); c.append(ctx.loc_c[i])
             rad.append(math.sqrt(area / math.pi) * 0.7)  # spread across the province
     out = {'lat': np.array(lat), 'lon': np.array(lon), 'pop': np.array(pop), 'loc': np.array(loc), 'c': np.array(c), 'radius': np.array(rad)}
@@ -98,10 +118,12 @@ class Earthquake(Module):
                     ('shelter_gap_peak', 'Peak people without shelter', 'people')]
     mechanisms = ['ground shaking', 'building vulnerability', 'casualties and displacement', 'utility outage', 'relief and recovery']
     explain_keys = [('gdp_per_capita_usd', 'GDP per capita $'), ('urban_pct', 'urban %'), ('hospital_beds_per1000', 'hospital beds per 1,000')]
-    calibration_note = ('Backtested on six earthquakes (Izmit 1999, Kahramanmaraş 2023, Gorkha 2015, Haiti 2010, Kumamoto 2016, Wenchuan 2008): '
-                        'median deaths over rupture strikes within a factor of 4 of the record for five (geometric-mean bias about 0.8× on those five); '
-                        'Gorkha is overpredicted about 23× (Kathmandu shook less than its rupture distance implies). Expect order-of-magnitude, '
-                        'not exact, tolls. tests/test_backtests.py')
+    calibration_note = ('Deaths use USGS PAGER\'s fatality curve for each country, shifted by one intensity offset fitted to six recorded '
+                        'earthquakes (Izmit 1999, Kahramanmaraş 2023, Gorkha 2015, Haiti 2010, Kumamoto 2016, Wenchuan 2008): median deaths over '
+                        'rupture strikes within a factor of 2 of the record for five, geometric-mean bias about 1.0×. Kahramanmaraş is '
+                        'underpredicted about 6× (Turkey\'s curve predates its 2023 building failures). Basin amplification and fire are not '
+                        'modeled: a quake under Tokyo gives about a quarter of the government\'s collapse-death estimate and none of its fire '
+                        'deaths. Expect order-of-magnitude, not exact, tolls. tests/test_backtests.py')
     policy_menu = {
         'aid': {'kind': 'aid', 'label': 'international relief deployment', 'metric': 'deaths_reported', 'metric_label': 'reported deaths', 'level': 'global',
                 'threshold': (100.0, 10.0, 10000.0, 'deaths'), 'lag': (2.0, 1.0, 10.0), 'scope': 'all',
@@ -116,9 +138,10 @@ class Earthquake(Module):
             Prior('depth_km', 'Hypocenter depth', 15.0, 8.0, 30.0, 'km', 'model', 'low'),
             Prior('intensity_offset', 'Shift of shaking intensity from the published equation (regional site and path effects)', 0.0, -0.7, 0.7, 'MMI', 'model', 'low',
                   'Allen, Wald & Worden (2012), J Seismol 16:409-433, rupture-distance IPE; range about its standard deviation (0.72 MMI)'),
-            Prior('theta_rich', 'PAGER-style θ for the most resilient building stock (calibrated on six historical events)', 13.4, 12.6, 14.2, 'MMI', 'model', 'low', PAGER),
-            Prior('theta_drop', 'Reduction of θ for the most vulnerable stock', 3.5, 2.5, 4.5, 'MMI', 'model', 'low', PAGER),
-            Prior('beta', 'PAGER-style β (spread of the fatality curve)', 0.18, 0.14, 0.24, '', 'model', 'low', PAGER),
+            Prior('pager_shift', 'Intensity added before the PAGER fatality curves, which were fitted on ShakeMap intensities (fitted to six recorded earthquakes)',
+                  PAGER_SHIFT, PAGER_SHIFT - 0.3, PAGER_SHIFT + 0.3, 'MMI', 'model', 'low', f'fit: tests/test_backtests.py, with {PAGER}'),
+            Prior('theta_shift', "Shift of each country's PAGER θ: building stock better (+) or worse (−) than its recorded earthquakes",
+                  0.0, -0.5, 0.5, 'MMI', 'model', 'low', PAGER),
             Prior('urban_density', 'Urban population density used to size city discs', 6000.0, 3000.0, 12000.0, 'people/km²', 'model', 'low'),
             Prior('rupture_factor', 'Rupture length relative to the Wells & Coppersmith scaling (strike drawn per run)', 1.0, 0.7, 1.6, '×', 'model', 'low',
                   'Wells & Coppersmith (1994) subsurface rupture length: log10 L = −2.44 + 0.59·Mw; large strike-slip ruptures run longer'),
@@ -152,11 +175,12 @@ class Earthquake(Module):
         as_day = int(rng.integers(1, 10))  # one large aftershock (Båth's law) on an early day
         as_mag = p['magnitude'] - 1.2 + rng.normal(0, 0.2)
         mmi_as_r = np.maximum(intensity(as_mag, R, p['intensity_offset']), mmi_r)
-        vul_e = vulnerability(ctx.gdp_pc)[ex['c']]
-        theta = (p['theta_rich'] - p['theta_drop'] * vul_e)[:, None]
+        vul_e = vulnerability(ctx.gdp_pc)[ex['c']]  # damage and displacement only; deaths use the country's PAGER curve
+        theta_c, beta_c = country_curves(ctx.iso3)
+        theta, beta = (theta_c[ex['c']] + p['theta_shift'])[:, None], beta_c[ex['c']][:, None]
 
         def fatality(m):
-            return phi(np.log(np.maximum(m, 1) / theta) / p['beta']).mean(1)
+            return phi(np.log(np.maximum(m + p['pager_shift'], 1) / theta) / beta).mean(1)
 
         noise = rng.lognormal(0, 0.15, ctx.L)[ex['loc']]
         rate0 = np.clip(fatality(mmi_r) * noise, 0, 0.5)
@@ -305,7 +329,7 @@ class Earthquake(Module):
                                          'detail': 'GDP per capita (World Bank) × capital ratio prior'}]
             traj.causal = {'nodes': [{'id': 'quake', 'label': f'M{p["magnitude"]:.1f} at {p["depth_km"]:.0f} km'},
                                      {'id': 'shaking', 'label': f'{exposed7 / 1e6:.1f}M people at MMI ≥ 7'},
-                                     {'id': 'stock', 'label': 'Building vulnerability (GDP per capita)'},
+                                     {'id': 'stock', 'label': 'Building vulnerability (USGS PAGER curve)'},
                                      {'id': 'deaths', 'label': f'{total_deaths:,.0f} deaths'}, {'id': 'housing', 'label': f'{disp_peak / 1e3:,.0f}k displaced'},
                                      {'id': 'utilities', 'label': 'Power and water outage'},
                                      {'id': 'aid', 'label': f'Relief shelter (time constant {p["aid_days"] / aid_mult:.0f} days)'},
@@ -322,7 +346,6 @@ class Earthquake(Module):
         return f'{v:,.0f} deaths reported'
 
     def counterfactuals(self, ctx: Context) -> list[dict]:
-        base = {p.key: p for p in self.priors(ctx)}
         return [{'action': 'Retrofit to resilient-stock standards (θ +1 MMI)', 'trigger': 'seismic code enforcement before the event',
-                 'params': {'theta_rich': base['theta_rich'].value + 1.0}},
+                 'params': {'theta_shift': 1.0}},
                 {'action': 'Pre-positioned relief (shelter time constant 3 days)', 'trigger': 'stockpiles and agreements in place', 'params': {'aid_days': 3.0}}]

@@ -81,3 +81,19 @@ def test_report_markdown_lists_research():
     md = '\n'.join(research_markdown([finding(True).model_dump(), finding(False).model_dump()]))
     assert '## 13. Research' in md and 'https://www.who.int/z' in md and 'official' in md and 'unverified' in md
     assert research_markdown([]) == []
+
+
+def test_researcher_brief_carries_the_scope_and_nothing_for_a_whole_world_run():
+    """The researcher's user message is scenario_brief: a scoped run names its place there, so the researcher looks into
+    that place; a whole-world run without a dossier has neither key, so its inputs (and cached answers) are unchanged."""
+    from worldsim import agents
+    from worldsim.engine import make_config, prepare
+    from worldsim.geo import resolve_scope
+    from worldsim.parse import parse_prompt
+    from worldsim.world import world
+    w = world()
+    whole = agents.scenario_brief(prepare(make_config(parse_prompt('A magnitude 7.3 quake hits Tokyo', w), 1, 'w', 'fixture')))
+    assert 'scope' not in whole and 'research' not in whole
+    scope, _ = resolve_scope('Japan', w)
+    scoped = agents.scenario_brief(prepare(make_config(parse_prompt('A magnitude 7.3 quake hits Tokyo', w, scope=scope), 1, 'w', 'fixture')))
+    assert scoped['scope'].startswith(scope.label)

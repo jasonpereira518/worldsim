@@ -14,7 +14,7 @@ from datetime import date, datetime, timezone
 import duckdb
 
 from .fetch import DATA_DIR, Fetcher, SourceUnavailable, now_iso
-from .jobs import companies as co, feeds as fd, naturalearth as ne, unwup as un, worldbank as wb
+from .jobs import admin1_population as ap, companies as co, feeds as fd, naturalearth as ne, unwup as un, worldbank as wb
 from .store import build_snapshot, latest, parquet
 
 # (catalog metadata, job, seconds between live requests, tables it writes). Order matters: later jobs read what earlier
@@ -22,6 +22,7 @@ from .store import build_snapshot, latest, parquet
 JOBS = [
     (ne.ADMIN0, ne.run_admin0, 0, ['countries']),
     (ne.ADMIN1, ne.run_admin1, 0, ['admin1']),
+    (ap.ADMIN1_POP, ap.run_admin1_population, 1.0, ['admin1_population']),  # Wikidata query service: rate-limits bursts
     (wb.WDI, wb.run_wdi, 0.2, ['indicators']),
     (wb.CLASSIFICATION, wb.run_classification, 0, ['country_groups']),
     (un.CITIES, un.run, 0, ['city_populations']),
@@ -34,10 +35,11 @@ JOBS = [
     (fd.USGS, fd.run_usgs, 0, ['events_now']),
 ]
 # Jobs that share ctx or a table always rerun together, so --refresh of one member reruns its whole group.
-# (ne_admin0 gives GLEIF its ISO2 → ISO3 map; Wikidata gives GLEIF and EDGAR their companies.)
+# (ne_admin0 gives GLEIF its ISO2 → ISO3 map, ne_admin1 gives admin1_population its codes; Wikidata gives GLEIF and EDGAR
+# their companies.)
 GROUPS = {
     'feeds': {fd.GDACS['id'], fd.RELIEFWEB['id'], fd.WHO_DON['id'], fd.USGS['id']},
-    'places_companies': {ne.ADMIN0['id'], ne.ADMIN1['id'], co.WIKIDATA['id'], co.GLEIF['id'], co.EDGAR['id']},
+    'places_companies': {ne.ADMIN0['id'], ne.ADMIN1['id'], ap.ADMIN1_POP['id'], co.WIKIDATA['id'], co.GLEIF['id'], co.EDGAR['id']},
 }
 CATALOG_KEYS = ['id', 'name', 'source', 'url', 'license', 'confidence', 'fields', 'used_for', 'max_age_days', 'note']
 

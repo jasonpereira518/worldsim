@@ -29,7 +29,8 @@ def reach_class(ctx, affected_loc, places=None) -> tuple[str, int]:
     if affected_loc is None or not np.isfinite(affected_loc).all() or affected_loc.sum() <= 0:
         return 'local', 0
     aff_c = np.bincount(ctx.loc_c, weights=affected_loc, minlength=ctx.C)
-    reached = np.flatnonzero((aff_c >= MIN_PEOPLE) & (aff_c >= MIN_SHARE * ctx.c_pop))
+    pop_c = getattr(ctx, 'reach_pop', ctx.c_pop)  # the countries' populations (a state-scoped run holds only part of its country)
+    reached = np.flatnonzero((aff_c >= MIN_PEOPLE) & (aff_c >= MIN_SHARE * pop_c))
     n = len(reached)
     continents = {ctx.world.countries[ctx.iso3[c]].continent for c in reached
                   if ctx.iso3[c] in ctx.world.countries and ctx.world.countries[ctx.iso3[c]].continent}
@@ -38,7 +39,7 @@ def reach_class(ctx, affected_loc, places=None) -> tuple[str, int]:
     if n >= 2:
         return 'multi_country', n
     c = int(reached[0]) if n else int(np.argmax(aff_c))
-    if aff_c[c] >= NATIONAL_SHARE * ctx.c_pop[c]:
+    if aff_c[c] >= NATIONAL_SHARE * pop_c[c]:
         return 'national', n
     k = int(places[c]) if places is not None else int(((affected_loc >= MIN_PEOPLE) & (ctx.loc_c == c)).sum())
     return ('regional' if k >= 2 else 'local'), n

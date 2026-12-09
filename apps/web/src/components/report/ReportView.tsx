@@ -57,6 +57,21 @@ function WhoDecided({ d }: { d: NonNullable<Report['decisions']> }) {
   );
 }
 
+/** The scoped place: what was simulated and its population basis (the researcher's findings are in section 13). */
+function Place({ p }: { p: NonNullable<Report['place']> }) {
+  return (
+    <section>
+      <h2 className="mt-10 mb-3 break-after-avoid border-b border-line pb-1 text-[15px] font-medium">Place</h2>
+      <p>
+        <span className="font-medium">{p.scope.label}</span>.{' '}
+        {p.contained ? 'Only this place is simulated; nothing enters from or leaves for the rest of the world.'
+          : 'The trade model runs on the world (tariffs divert trade worldwide); the map, voices and rankings show only this place.'}{' '}
+        People represented: <span className="num">{fmtNum(p.people)}</span>. <span className="text-muted">Population basis: {p.basis}.</span>
+      </p>
+    </section>
+  );
+}
+
 const H = ({ n, children }: { n: number; children: React.ReactNode }) => (
   <h2 className="mt-10 mb-3 break-after-avoid border-b border-line pb-1 text-[15px] font-medium"><span className="num mr-2 text-muted">{n}.</span>{children}</h2>
 );
@@ -160,6 +175,8 @@ export default function ReportView({ runId }: { runId: string }) {
       <H n={1}>Headline</H>
       <p className="text-[15px] leading-snug">{r.headline}</p>
       <div className="mt-3"><BandChart bands={r.series.band} total={r.series.band.length - 1} height={60} unit={r.series.unit} playhead={r.series.band.length - 1} /></div>
+
+      {r.place && <Place p={r.place} />}
 
       <H n={2}>Scale and plausibility</H>
       {r.scale ? <ScaleCard scale={r.scale} full /> : <p className="text-muted">Not assessed for this run.</p>}

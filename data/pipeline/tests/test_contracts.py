@@ -58,6 +58,27 @@ def test_admin1():
     assert sql("SELECT count(*) FROM {admin1} WHERE iso3 = 'VNM'")[0][0] >= 50
 
 
+# Wikidata admin-1 populations (snapshots from 2026-11-28 on)
+@pytest.mark.skipif(SNAP is None or not (SNAP / 'admin1_population.parquet').exists(), reason='snapshot predates the admin-1 population job')
+def test_admin1_population():
+    pop = f"read_parquet('{parquet(SNAP, 'admin1_population')}')"
+    q = lambda s: sql(s.replace('{pop}', pop))
+    n, k = q('SELECT count(*), count(population) FROM {pop}')[0]
+    assert n >= 3500 and k / n >= 0.7  # 3,605 of 4,304 codes on 2026-11-28
+    nat = "(SELECT iso3, arg_max(value, year) wb FROM {indicators} WHERE key = 'population' GROUP BY iso3)"
+    over = q(f"""SELECT p.iso_3166_2 FROM {{pop}} p JOIN (SELECT DISTINCT iso3, iso_3166_2 FROM {{admin1}}) a USING (iso_3166_2)
+                 JOIN {nat} n USING (iso3) WHERE p.population > n.wb * 1.05""")
+    assert len(over) <= 3, over  # no state larger than its country
+    ca = q("SELECT population, year FROM {pop} WHERE iso_3166_2 = 'US-CA'")[0]
+    assert 3.5e7 < ca[0] < 4.2e7 and ca[1] >= 2020
+    # where a country's units all have a figure, they should add up to roughly its World Bank total (old censuses and
+    # Natural Earth units that differ from ISO subdivisions explain the rest)
+    rows = q(f"""WITH u AS (SELECT DISTINCT a.iso3, a.iso_3166_2, p.population FROM {{admin1}} a JOIN {{pop}} p USING (iso_3166_2))
+                 SELECT sum(population) / n.wb FROM u JOIN {nat} n USING (iso3)
+                 GROUP BY u.iso3, n.wb HAVING count(*) = count(population) AND count(*) >= 5 AND n.wb >= 1e7""")
+    assert len(rows) >= 30 and sum(0.7 <= r[0] <= 1.3 for r in rows) / len(rows) >= 0.75  # 46 of 54 on 2026-11-28
+
+
 # World Bank classification
 def test_country_groups():
     assert sql("SELECT count(DISTINCT iso3) FROM {country_groups} WHERE scheme = 'wb_income'")[0][0] >= 210
