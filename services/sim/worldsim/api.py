@@ -11,12 +11,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import T0, ENGINE_VERSION, agents, llm
 from .chat import handle_chat
-from .engine import ENSEMBLE, Run, bands, finish, frames, make_config, prepare
+from .engine import ENSEMBLE, Run, bands, finish, frames, make_config, prepare, shown_personas
 from .models import AgentStep, Intervention, RunConfig, ScenarioSpec
 from .parse import parse_prompt
 from .scale import calibration_record
@@ -31,6 +31,8 @@ FRAME_DELAY = float(os.environ.get('WORLDSIM_FRAME_DELAY', 0.02))
 POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix='agents')  # agent calls that run beside the stream
 AGENT_WAIT_S = float(os.environ.get('WORLDSIM_AGENT_WAIT_S', 90))   # how long finish() waits for the scale assessor
 SETUP_CAP_S = float(os.environ.get('WORLDSIM_SETUP_CAP_S', 45))     # setup roles get this long before the ensemble starts
+RESEARCH_POLL_S = 2.0  # progress events while the researcher works, so proxies keep the stream open
+RESEARCH_CAP_S = float(os.environ.get('WORLDSIM_RESEARCH_CAP_S', 90))  # the researcher runs first, alone, for at most this long
 REPLAN_N = int(os.environ.get('WORLDSIM_REPLAN_ENSEMBLE', 8))       # members in the actors' first look
 
 
@@ -47,6 +49,25 @@ class CreateRun(BaseModel):
     branch_at: int | None = None
     interventions: list[Intervention] | None = None
     label: str | None = Field(default=None, max_length=80)
+    scope: str | None = Field(default=None, max_length=120)  # a country, region or state (GET /scopes); none = the world
+
+
+class ScopeError(ValueError):
+    """A scope the service cannot simulate; the message tells the user what to pick instead."""
+
+
+def resolve(text: str | None, w):
+    from .geo import WORLD, resolve_scope
+    from .world import admin1_units
+    scope, candidates = resolve_scope(text, w)
+    if scope is None and candidates:
+        raise ScopeError(f'"{text}" could mean several places: {", ".join(candidates)}. Pick one from the list.')
+    if scope is None and (text or '').strip().lower() not in WORLD:
+        raise ScopeError(f'"{text}" is not a country, region or state in the data snapshot. Pick one from the list.')
+    if scope and scope.kind == 'admin1' and not admin1_units(w.path)[scope.admin1_id].population:
+        country = w.countries[scope.iso3[0]].name if scope.iso3[0] in w.countries else scope.iso3[0]
+        raise ScopeError(f'The data snapshot has no population figure for {scope.label}; pick {country} instead.')
+    return scope
 
 
 def save_config(cfg: RunConfig, overrides: dict, agent_state: dict | None = None) -> None:
@@ -109,7 +130,7 @@ def create(body: CreateRun) -> RunConfig:
         seed = parent.seed if body.seed is None else body.seed
         label = body.label or body.prompt[:80]
     else:
-        spec = parse_prompt(body.prompt, w, body.answers, budget=llm.Budget(), audit=audit)
+        spec = parse_prompt(body.prompt, w, body.answers, budget=llm.Budget(), audit=audit, scope=resolve(body.scope, w))
         seed = body.seed if body.seed is not None else fnv1a(body.prompt + json.dumps(body.answers or {}, sort_keys=True))
         label = body.label
     if overrides.get('horizon_days'):
@@ -120,7 +141,8 @@ def create(body: CreateRun) -> RunConfig:
     run_id = f'run_{int(time.time() * 1000):x}_{seed % 46656:x}'
     cfg = make_config(spec, seed, run_id, w.snapshot_id, body.parent_run_id, body.branch_at, label)
     # a branch inherits its parent's agent decisions through the copied spec, so it never re-runs setup
-    save_config(cfg, overrides, {'setup_done': True, 'inherited_from': body.parent_run_id, 'steps': []} if body.parent_run_id else {})
+    save_config(cfg, overrides, {'setup_done': True, 'inherited_from': body.parent_run_id, 'steps': [],
+                                 'dossier': load_agents(body.parent_run_id).get('dossier', [])} if body.parent_run_id else {})
     agents.write_audit(audit_path(run_id), audit)
     return cfg
 
@@ -135,13 +157,14 @@ def setup_events(run: Run):
         yield sse('agent', {'agent': st})
     if run.ensemble or state.get('setup_done') or not llm.enabled():
         return
+    research = yield from research_events(run)
     with LOCK:
         futs = run.futures.get('setup')
         if futs is None:
             futs = run.futures['setup'] = {r: POOL.submit(agents.run_setup, r, run, run.budget) for r in agents.setup_roles(run)}
     for r in futs:
         yield sse('agent', {'agent': AgentStep(role=r, model=agents.ROLES[r]['model'], status='running', summary=agents.RUNNING.get(r, 'Working')).model_dump()})
-    pending, steps, applies, t0 = dict(futs), [], [], time.monotonic()
+    pending, steps, applies, t0 = dict(futs), [research], [], time.monotonic()
     while pending:
         done, _ = wait(list(pending.values()), timeout=2, return_when=FIRST_COMPLETED)
         for r in [r for r, f in pending.items() if f in done]:
@@ -161,11 +184,36 @@ def setup_events(run: Run):
     for apply in applies:
         apply(spec)
     refresh_priors(run)  # agent values move priors; actor policies add their own
-    run.agent_state = {'setup_done': True, 'steps': steps}
+    run.agent_state = {'setup_done': True, 'steps': steps, 'dossier': run.agent_state.get('dossier', [])}
     save_config(run.config, run.overrides, run.agent_state)
     agents.write_audit(audit_path(run.config.run_id), run.audit)
     run.audit.clear()
     yield sse('spec', {'spec': spec.model_dump(by_alias=True)})
+
+
+def research_events(run: Run):
+    """The researcher, alone and first, so every other setup role can cite its dossier. Bounded by RESEARCH_CAP_S; a late,
+    failed or refused answer leaves an empty dossier and setup goes on as without it. Returns its step (a generator result)."""
+    from concurrent.futures import TimeoutError as Timeout
+    model = agents.ROLES['researcher']['model']
+    yield sse('agent', {'agent': AgentStep(role='researcher', model=model, status='running', summary=agents.RUNNING['researcher']).model_dump()})
+    with LOCK:
+        fut = run.futures.get('research') or run.futures.setdefault('research', POOL.submit(agents.run_setup, 'researcher', run, run.budget))
+    from concurrent.futures import wait
+    t0 = time.monotonic()
+    while not fut.done() and time.monotonic() - t0 < RESEARCH_CAP_S:
+        wait([fut], timeout=RESEARCH_POLL_S)
+        if not fut.done():
+            yield sse('progress', {'t': 0, 'total': run.ctx.steps, 'label': f'Researching the scenario on the web ({time.monotonic() - t0:.0f} s)'})
+    try:
+        step, apply = fut.result(timeout=0)
+    except Timeout:
+        step, apply = AgentStep(role='researcher', model=model, status='failed', summary=f'No answer within {RESEARCH_CAP_S:.0f} s; setup continues without research.'), None
+    run.agent_state['dossier'] = []
+    if apply:
+        apply(run.config.spec)
+    yield sse('agent', {'agent': step.model_dump()})
+    return step.model_dump()
 
 
 def replan_events(run: Run):
@@ -224,8 +272,18 @@ def health():
 
 @app.post('/runs', status_code=201)
 def post_run(body: CreateRun):
-    cfg = create(body)
+    try:
+        cfg = create(body)
+    except ScopeError as e:  # the user picked or typed a place the service cannot simulate
+        return JSONResponse({'error': str(e)}, status_code=400)
     return {'run_id': cfg.run_id, 'spec': cfg.spec.model_dump(by_alias=True), 'parent_run_id': cfg.parent_run_id}
+
+
+@app.get('/scopes')
+def scopes():
+    """The places a run can be limited to: countries, regions, and states or provinces with a population figure."""
+    from .geo import scope_options
+    return scope_options(world())
 
 
 @app.get('/runs')
@@ -276,7 +334,7 @@ def stream(run_id: str):
 
     def body():
         try:
-            yield sse('personas', {'personas': [p.model_dump() for p in run.personas]})
+            yield sse('personas', {'personas': [p.model_dump() for p in shown_personas(run)]})
             m = run.module
             yield sse('meta', {'meta': {'run_id': run.config.run_id, 'module': m.name, 'key_metric': m.key_metric, 'key_unit': m.key_unit,
                                         'persona_metric': {'name': m.persona_metric[0], 'unit': m.persona_metric[1]},

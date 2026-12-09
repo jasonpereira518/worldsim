@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useStore } from '@/lib/store';
-import { basisLabel, type DataCatalogEntry } from '@/lib/sim/types';
+import { basisLabel, type DataCatalogEntry, type Finding } from '@/lib/sim/types';
 
 const ORDER = { unavailable: 0, stale: 1, fresh: 2 } as const;
 
@@ -36,10 +36,14 @@ function Entry({ e }: { e: DataCatalogEntry }) {
   );
 }
 
+const NO_RESEARCH: Finding[] = []; // a stable empty list: useSyncExternalStore loops on a fresh [] per snapshot
+
 export default function DataDrawer() {
   const open = useStore((s) => s.dataDrawerOpen);
   const setOpen = useStore((s) => s.setDataDrawerOpen);
   const spec = useStore((s) => s.spec);
+  const report = useStore((s) => s.report);
+  const research = report?.research ?? NO_RESEARCH;
   const [catalog, setCatalog] = useState<DataCatalogEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -89,6 +93,17 @@ export default function DataDrawer() {
           ))}
         </ul>
       )}
+      {research.length > 0 && <>
+        <h3 className="mb-1 mt-4 text-[10px] uppercase tracking-wide text-muted">Researched for this run</h3>
+        <ul className="space-y-1">
+          {research.map((f) => (
+            <li key={f.id} className="flex gap-2" title={f.excerpt}>
+              <a href={f.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 hover:underline">{f.claim}</a>
+              <span className={`shrink-0 ${f.verified && f.tier !== 'other' ? 'text-muted' : 'italic text-muted'}`}>{f.publisher} · {f.verified ? (f.tier === 'government' ? 'official' : f.tier === 'peer_reviewed' ? 'peer-reviewed' : 'other') : 'unverified'}</span>
+            </li>
+          ))}
+        </ul>
+      </>}
       <p className="mt-4 text-[10px] text-muted">The simulation still runs the Milestone 0 mock engine; these datasets feed the engine from Milestone 2. Missing values are labeled, never filled in.</p>
     </aside>
   );

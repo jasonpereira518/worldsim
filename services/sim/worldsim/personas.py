@@ -106,17 +106,28 @@ class Population:
     assumptions: list[Assumption]
 
 
-def build_population(w: World) -> Population:
+def build_population(w: World, only: set[str] | None = None, area=None) -> Population:
+    """Every country, or only the countries in `only`. With `area` (a world.Admin1), its country holds just that state
+    or province: the 1:10m gazetteer cities inside its polygon (1:50m has too few below country level) plus a "Rest of"
+    location, summing to the area's population; age, income and urban shares stay the country's."""
     locs: list[Location] = []
     people: list[PersonaRec] = []
     missing_gini, missing_pop, missing_gdp = [], [], []
     by_country: dict[str, list] = {}
     for c in w.cities:
         by_country.setdefault(c.iso3, []).append(c)
+    if area is not None:
+        from .world import gazetteer
+        by_country[area.iso3] = [c for _, c in gazetteer() if c.iso3 == area.iso3 and area.contains(c.lat, c.lon)]
 
     for iso3, country in sorted(w.countries.items()):
+        if only is not None and iso3 not in only:
+            continue
         cities = by_country.get(iso3, [])
         pop = country.population
+        here_unit = area if area is not None and area.iso3 == iso3 else None
+        if here_unit:
+            pop = here_unit.population.value
         if pop is None:
             if not cities:
                 continue
@@ -135,7 +146,10 @@ def build_population(w: World) -> Population:
         if pop is not None:
             rest = pop - sum(l.pop for l in here)
             if rest > 1000:
-                here.append(Location(len(locs) + len(here), f'Rest of {country.name}', iso3, country.lat, country.lon, rest, False, False))
+                if here_unit:  # the remainder of a state sits at its label point, tagged so exposure stays inside it
+                    here.append(Location(len(locs) + len(here), f'Rest of {here_unit.name}', iso3, here_unit.lat, here_unit.lon, rest, False, False, here_unit.name))
+                else:
+                    here.append(Location(len(locs) + len(here), f'Rest of {country.name}', iso3, country.lat, country.lon, rest, False, False))
         locs.extend(here)
 
         a0 = country.get('age_0_14_pct')
@@ -217,4 +231,10 @@ def build_population(w: World) -> Population:
     if not w.available:
         assumptions.append(Assumption(id='no_snapshot', text='No data snapshot found: run the Milestone 1 pipeline. Cities only, no indicators',
                                       origin='data', confidence='low'))
+    if area is not None and area.population:
+        c = w.countries.get(area.iso3)
+        assumptions.append(Assumption(
+            id='admin1_population', text=f'{area.name} population {area.population.value:,.0f} ({area.population.ref()}); '
+            f'age shares, income distribution and urban share are those of {c.name if c else area.iso3} (no data below country level)',
+            value=area.population.value, unit='people', origin='data', confidence='low', source=area.population.source))
     return Population(locs, people, assumptions)

@@ -84,12 +84,26 @@ def geography(run) -> dict:
     tables = {k: v for k, v in tr.breakdown.items() if k not in ('winners', 'losers')}
     last = tr.layers[-1] if tr.layers else {}
     first_layer = run.module.layers[0][0] if run.module.layers else None
-    # rank countries with at least 1M people: per-capita layers in microstates are noisy and rarely the story
-    ok = {c for c in run.ctx.iso3 if run.ctx.c_pop[run.ctx.c_idx[c]] >= 1e6}
+    # rank countries with at least 1M people: per-capita layers in microstates are noisy and rarely the story; a scope
+    # ranks only its own countries (a trade run simulates the world but reports the place)
+    scope = run.config.spec.scope
+    ok = {c for c in run.ctx.iso3 if (scope is None and run.ctx.c_pop[run.ctx.c_idx[c]] >= 1e6) or (scope is not None and c in scope.iso3)}
     top = sorted(((k, v) for k, v in last.get(first_layer, {}).items() if k in ok), key=lambda kv: -abs(kv[1]))[:10] if first_layer else []
     return {'tables': tables, 'top_by_layer': [{'iso3': k, 'country': run.ctx.c_name[run.ctx.c_idx[k]] if k in run.ctx.c_idx else k, 'value': v} for k, v in top],
             'layer': {'key': first_layer, 'label': run.module.layers[0][1], 'unit': run.module.layers[0][2]} if first_layer else None,
             'final_layers': last}
+
+
+def place(run) -> dict | None:
+    """The scoped place: what was simulated and where its population figure comes from. None for a whole-world run."""
+    spec = run.config.spec
+    s = spec.scope
+    if s is None:
+        return None
+    ctx = run.ctx
+    basis = next((a.text for a in ctx.pop.assumptions if a.id == 'admin1_population'), None) or \
+        f'{len(s.iso3)} {"country" if len(s.iso3) == 1 else "countries"}; World Bank WDI populations'
+    return {'scope': s.model_dump(), 'contained': run.module.contained, 'people': round(float(ctx.p_pop[ctx.p_visible].sum())), 'basis': basis}
 
 
 def confidence_section(run) -> dict:
@@ -270,7 +284,7 @@ def build_report(run) -> dict:
         'key_outcomes': [m.model_dump() for m in run.summary.metrics],
         'timeline': timeline(run), 'geography': geography(run), 'winners_losers': winners_losers(run), 'voices': pick_voices(run),
         'causal': run.traj.causal, 'sensitivities': run.sensitivity, 'decision_points': decision_points(run),
-        'confidence': conf, 'appendix': appendix(run), 'decisions': dec,
+        'confidence': conf, 'appendix': appendix(run), 'decisions': dec, 'research': run.agent_state.get('dossier', []), 'place': place(run),
         'scale': {**run.scale, 'narrative': stored['scale_narrative']} if run.scale else None,
         'series': {'key': run.module.key_metric, 'unit': run.module.key_unit, 'dates': [f.date for f in run.frames],
                    'band': [f.band for f in run.frames]},
@@ -343,9 +357,33 @@ def decisions_markdown(d: dict | None) -> list[str]:
     return L
 
 
+RESEARCH_TIER = {'government': 'official', 'peer_reviewed': 'peer-reviewed', 'other': 'other'}
+
+
+def research_markdown(findings: list[dict]) -> list[str]:
+    """Section 13: what the researcher found, graded by code (research.py); unverified means its quote was not on a fetched page."""
+    if not findings:
+        return []
+    L = ['', '## 13. Research', '', f'{sum(f["verified"] and f["tier"] != "other" for f in findings)} of {len(findings)} researched facts are '
+         'official or peer-reviewed and were checked against the page they quote. Agents could cite them; they change no number themselves.', '',
+         '| Fact | Value | Publisher | Basis | As of | Link |', '|---|---|---|---|---|---|']
+    L += [f'| {f["claim"]} | {"" if f["value"] is None else f"{f["value"]:g}"} {f.get("unit") or ""} | {f["publisher"]} | '
+          f'{RESEARCH_TIER[f["tier"]] if f["verified"] else "unverified"} | {f.get("as_of") or ""} | {f["url"]} |' for f in findings]
+    return L
+
+
+def place_markdown(p: dict | None) -> list[str]:
+    if not p:
+        return []
+    s = p['scope']
+    how = 'Only this place is simulated; nothing enters from or leaves for the rest of the world.' if p['contained'] else \
+        'The trade model runs on the world (tariffs divert trade worldwide); the map, voices and rankings show only this place.'
+    return ['## Place', '', f'Scope: **{s["label"]}** ({s["kind"]}). {how} People represented: {fmt(p["people"])}. Population basis: {p["basis"]}.', '']
+
+
 def to_markdown(r: dict) -> str:
     L = [f'# {r["title"]}', '', f'> {r["disclaimer"]}', '', f'Prompt: *{r["prompt"]}*  ', f'Horizon: {r["start_date"]} to {r["end_date"]} · module: {r["module"]}', '',
-         '## 1. Headline', '', r['headline'], ''] + scale_markdown(r.get('scale')) + \
+         '## 1. Headline', '', r['headline'], ''] + place_markdown(r.get('place')) + scale_markdown(r.get('scale')) + \
         ['## 3. Key outcomes', '', '| Metric | Median | 50% interval | 90% interval | Unit | Confidence |', '|---|---:|---:|---:|---|---|']
     for m in r['key_outcomes']:
         L.append(f'| {m["name"]} | {_n(m["value"])} | {_n(m["low50"])}–{_n(m["high50"])} | {_n(m["low"])}–{_n(m["high"])} | {m["unit"]} | {m["confidence"]} |')
@@ -389,6 +427,7 @@ def to_markdown(r: dict) -> str:
     L += ['', '| Assumption | Value | Basis | Origin | Confidence | Source |', '|---|---|---|---|---|---|']
     L += [f'| {a["text"]} | {a["value"] if a["value"] is not None else ""} {a.get("unit") or ""} | {TIER_LABEL.get(a.get("tier"), "unverified")} | '
           f'{a["origin"]} | {a["confidence"]} | {a.get("source") or ""} |' for a in A]
+    L += research_markdown(r.get('research') or [])
     run = r['appendix']['run']
     L += ['', f'Run `{run["run_id"]}` · seed {run["seed"]} · {run["engine"]} · snapshot `{run["snapshot"]}` · ensemble {run["ensemble_size"]} (median member {run["median_member"]}).', '']
     return '\n'.join(L)

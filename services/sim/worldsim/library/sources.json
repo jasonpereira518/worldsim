@@ -1,0 +1,18 @@
+{
+  "_note": "Domain grading for research findings (research.grade). An entry matches a host equal to it or ending in '.' + entry; entries starting with '.' are suffixes. 'never' and 'republishers' win over everything: preprints and sites that host other organisations' work are graded 'other' by URL (feed jobs grade ReliefWeb items by their source organisation). Update with docs/DATA-AUDIT.md.",
+  "government": [
+    ".gov", ".gov.uk", ".gov.au", ".gov.in", ".gov.br", ".gov.cn", ".gov.tr", ".gov.za", ".gov.sg", ".gov.ph", ".gov.np", ".gov.vn",
+    ".go.jp", ".go.kr", ".go.id", ".go.th", ".gc.ca", ".gouv.fr", ".gob.mx", ".gob.es", ".gob.cl", ".gov.it", ".bund.de", ".admin.ch",
+    "europa.eu", "who.int", "un.org", "unicef.org", "unhcr.org", "undp.org", "unep.org", "fao.org", "wfp.org", "ilo.org", "imo.org", "icao.int",
+    "unctad.org", "unwto.org", "unocha.org", "undrr.org", "worldbank.org", "gfdrr.org", "imf.org", "oecd.org", "wto.org", "bis.org", "iea.org",
+    "paho.org", "afad.gov.tr", "federalreserve.gov", "bankofengland.co.uk", "boj.or.jp", "destatis.de", "insee.fr", "gdacs.org"
+  ],
+  "peer_reviewed": [
+    "thelancet.com", "nature.com", "science.org", "nejm.org", "bmj.com", "jamanetwork.com", "cell.com", "pnas.org", "plos.org",
+    "sciencedirect.com", "link.springer.com", "springer.com", "onlinelibrary.wiley.com", "academic.oup.com", "tandfonline.com",
+    "journals.sagepub.com", "cambridge.org", "aeaweb.org", "pubmed.ncbi.nlm.nih.gov", "pmc.ncbi.nlm.nih.gov",
+    "pubs.geoscienceworld.org", "frontiersin.org", "mdpi.com", "eurosurveillance.org"
+  ],
+  "never": ["arxiv.org", "medrxiv.org", "biorxiv.org", "ssrn.com", "zenodo.org", "researchgate.net", "osf.io", "preprints.org", "nber.org"],
+  "republishers": ["reliefweb.int"]
+}

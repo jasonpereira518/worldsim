@@ -30,9 +30,9 @@ services/sim/             M2–M5  FastAPI simulation service (Python 3.13, NumP
   worldsim/prompts/       versioned prompt files; tests/ (unit, contract, module, golden runs, backtests)
 data/pipeline/            M1   Python ETL (stdlib + DuckDB): one job per source → validated Parquet snapshot, catalog with provenance
   schema.sql              logical schema = data contract (NOT NULL provenance, ISO3/range CHECKs)
-  jobs/                   naturalearth.py, worldbank.py, companies.py (Wikidata, GLEIF, SEC EDGAR)
-  tests/                  test_loader.py (offline), test_contracts.py (per source, latest snapshot)
-data/snapshots/<date>/    *.parquet + manifest.json; LATEST names the current snapshot (generated, gitignored)
+  jobs/                   naturalearth.py, worldbank.py, companies.py (Wikidata, GLEIF, SEC EDGAR), feeds.py (GDACS, ReliefWeb, WHO DON, USGS → events_now)
+  tests/                  test_loader.py (offline, recorded feed fixtures in fixtures/), test_contracts.py (per source, latest snapshot)
+data/snapshots/<date>/    *.parquet + manifest.json; LATEST names the current snapshot; unchanged tables are hardlinks (generated, gitignored)
 data/cache/               last good response per request, the fallback when a source is down (gitignored)
 apps/web/src/lib/data/    store.ts (DuckDB over the latest snapshot), types.ts (read API contracts)
 docs/                     this file, DESIGN.md, DEMO-M0.md … DEMO-M5.md
@@ -46,7 +46,9 @@ Contracts are defined once in `apps/web/src/lib/sim/types.ts` and mirrored by `s
 ```ts
 ScenarioSpec   { title, prompt, event_type, domains[], origin: Place|null, global, start_date,
                  horizon_days, step_days, actors[], mechanisms[], assumptions: Assumption[],
-                 clarifying_question?, engine: 'mock-m0'|'worldsim', confidence }
+                 clarifying_question?, engine: 'mock-m0'|'worldsim', confidence, scope?: Scope, research?: Research }
+Scope          { kind: 'country'|'region'|'admin1', label, iso3[], admin1_id? }   // where the run is contained (§9 "Scoped runs")
+Research       { scope, retrieved, model, searches, findings: [{id: 'web:<n>', claim, sources: [{url, title, quote}]}], note }
 Assumption     { id, text, value?, origin: 'data'|'model'|'llm'|'user'|'mock', confidence }
 Persona        { id, kind: 'people'|'institution', label, location{lat,lon,admin1,country_iso3,city},
                  population_represented, demographics{...}, traits{...}, context{...}, voice }
@@ -99,8 +101,10 @@ Pipeline per run: `parse → assemble context → select modules → generate pe
 Next.js route handlers proxy `/api/runs/*`, `/api/health` and `/api/feeds` to the sim service (`SIM_SERVICE_URL`, default `http://127.0.0.1:8731`). When the service is unreachable, run creation, streaming and chat fall back to the M0 mock engine, which labels itself `engine: 'mock-m0'` in the UI. The client does not change.
 
 ```
-POST /api/runs                 {prompt, answers?, assumptions?, seed?, parent_run_id?, branch_at?}
+POST /api/runs                 {prompt, answers?, assumptions?, seed?, parent_run_id?, branch_at?, scope?}
                                → 201 {run_id, spec}          spec may carry clarifying_question
+                               → 400 {error}                 a scope the service cannot simulate (unknown, ambiguous, no population figure)
+GET  /api/scopes               → [{label, kind}]             countries, regions and states a run can be limited to ([] without the service)
 GET  /api/runs/{id}            → RunConfig
 GET  /api/runs/{id}/stream     text/event-stream
        event: personas   data: {personas: Persona[]}           once, before the first frame
@@ -184,27 +188,33 @@ Acceptance
 
 ### M1 as built
 
-`python -m pipeline run` (in `data/`) runs seven jobs, one per source, and publishes snapshot `data/snapshots/<YYYY-MM-DD>/`:
+`python -m pipeline run` (in `data/`) runs eleven jobs, one per source, and publishes snapshot `data/snapshots/<YYYY-MM-DD>/`:
 
 | Job (catalog id) | Source · license | Tables | Rows (2026-10-20) |
 |---|---|---|---|
 | `ne_admin0_50m` | Natural Earth v5.1.2 · public domain | `countries` (ISO3 key, centroid, label point, GeoJSON boundary) | 237 countries and territories |
 | `ne_admin1_10m` | Natural Earth v5.1.2 · public domain | `admin1` | 4,567 regions |
+| `wikidata_admin1_population` (2026-11-28) | Wikidata · CC0 | `admin1_population` (population per ISO 3166-2 code, or the reason it is missing) | 4,304 codes, 3,605 with a population |
 | `wb_wdi` | World Bank WDI · CC BY 4.0 | `indicators` (long format: iso3 × indicator × year, 2000–2025, 53 series) | 284,050 observations, 216 economies |
 | `wb_classification` | World Bank Country API · CC BY 4.0 | `country_groups` (income group, region, lending type) | 648 |
 | `wikidata_companies` | Wikidata · CC0 | `companies`, `company_sites` (HQ with coordinates) | 500 companies; 499 with headcount, 498 with HQ coordinates, 483 with a ticker |
 | `gleif_lei` | GLEIF · CC0 | `company_legal`, `company_sites` (HQ and legal addresses) | 421 legal entities (the companies with an LEI on Wikidata) |
 | `sec_edgar_companyfacts` | SEC EDGAR · public domain | `company_financials` (revenue, net income, cash, long-term debt, headcount; latest annual filing) | 2,500 rows: revenue for 185 of the 225 companies with a CIK; the rest labeled missing with a reason |
+| `gdacs_events` | GDACS (EU JRC) · attribution | `events_now`: current earthquakes, cyclones, floods, volcanoes, droughts, wildfires with alert level and severity | 13 rows on 2026-11-28 (partial: the drought list timed out) |
+| `reliefweb_disasters` | ReliefWeb (UN OCHA) · attribution | `events_now`: disasters with status alert or current, one row per affected country | needs `RELIEFWEB_APPNAME`; unavailable without it |
+| `who_don` | WHO Disease Outbreak News · attribution | `events_now`: the 10 latest outbreak notices (country only in the title, so iso3 is empty) | 10 |
+| `usgs_significant` | USGS · public domain | `events_now`: significant earthquakes of the past 30 days, magnitude and PAGER alert | 15 |
 
 - **Provenance and contract.** Every row carries `source, as_of, confidence, license, retrieved`. `schema.sql` enforces it (NOT NULL, CHECKs on ISO3, confidence, coordinate ranges, "value or missing_reason"); a violating snapshot is never published. `pytest` contract tests then check coverage and plausible ranges per source.
 - **Missing, never guessed.** Indicators are stored only where observed; the API lists unobserved keys in `missing`. GLEIF and EDGAR are joined only on the LEI and CIK recorded in Wikidata (no name matching); a company without one gets explicit `missing` entries with the reason.
 - **Freshness.** Each request is cached (`data/cache/`). If a live fetch fails the job uses the last good copy and reports `cached`; if some records have neither it reports `partial`; with nothing at all it is `unavailable` and its tables are empty. The catalog stores the status, retrieval time and refresh window (`max_age_days`); `/api/data/catalog` and `python -m pipeline status` flag stale entries. Schedule `python -m pipeline run` (cron, or a CI job) as the freshness job.
+- **Daily refresh.** `python -m pipeline run --refresh feeds` reruns only the four feed jobs (`--refresh` takes job ids or groups; jobs that share `ctx` or a table, such as Natural Earth, Wikidata, GLEIF and EDGAR, always rerun together). The new snapshot is today's date; every other table is a hardlink (`os.link`) to LATEST's Parquet file, so a daily snapshot costs only the feeds and every snapshot can be kept for exact replay. Catalog entries and manifest jobs of carried sources are copied over; `manifest.json` lists `refreshed` tables and `carried` tables with the snapshot that built them. A carried table whose schema changed in `schema.sql` stops the refresh (run a full `run` then). `run` exits 1 while any source is stale or unavailable (ReliefWeb without an appname counts), so in cron chain the next step with `;`, not `&&`: `cd data && .venv/bin/python -m pipeline run --refresh feeds; <brief builder>`.
 - **Read path.** `apps/web/src/lib/data/store.ts` opens the Parquet files of `data/snapshots/LATEST` with DuckDB (`@duckdb/node-api`, server-external) and re-points its views when LATEST changes, so a new snapshot is live without a restart.
 
 Deviations from the plan above, with the reason:
 
 1. **No Postgres/PostGIS yet.** No Postgres in the dev environment, so the store is Parquet + DuckDB for every table (the brief's stated fallback). `schema.sql` is Postgres-portable (swap `regexp_full_match` for `~`, GeoJSON text for `geometry`); move entities to Postgres/PostGIS when the FastAPI service needs spatial queries or writes (M2+).
-2. **No Dagster.** Seven plain job functions and a CLI; dependencies between jobs are explicit (`ctx`). Revisit if jobs need independent schedules.
+2. **No Dagster.** Eleven plain job functions and a CLI; dependencies between jobs are explicit (`ctx`). Revisit if jobs need independent schedules.
 3. **UN WPP via WDI.** Age structure uses the WPP five-year band shares that WDI republishes (`SP.POP.<band>.FE/MA.5Y`) × female/male totals, not a WPP bulk download.
 4. **Company selection.** The ~500 are the listed, non-dissolved companies with the most employees on Wikidata, plus the 11 reference-walkthrough companies. Forbes Global 2000 is not openly licensed. Financials stay in the reported currency (no FX conversion yet).
 5. **Admin-1 at 1:10m.** The 1:50m admin-1 layer covers only a handful of countries. Conversely, Gibraltar (GIB) has World Bank data but no 1:50m admin-0 shape, so `/api/data/countries/GIB` is a 404 until boundaries move to 1:10m.
@@ -225,7 +235,7 @@ Deviations from the plan above, with the reason:
 |---|---|---|---|
 | launch | Bass diffusion per segment × awareness × availability waves (income group, EU/China review delays) × affordability (income lognormal vs price), supply ramp and backlog, competitor price cut, supplier revenue (BOM shares) | GDP per capita, Gini, internet use, income group, SEC EDGAR revenue for supplier shares | units shipped |
 | epidemiology | stochastic age-structured SEIRD on every location; within-country gravity mixing; international seeding through a gravity travel network; hospital surge capacity from beds per 1,000; behavior drop with visible deaths; interventions; ascertainment and reporting lag | population, age shares, hospital beds, physicians, income group | deaths |
-| disaster | earthquake intensity (Allen, Wald & Worden 2012 intensity prediction equation over the distance to a line rupture, down to its top: Wells & Coppersmith subsurface length × an uncertainty factor, strike drawn per run), PAGER-style fatality curve with θ from GDP per capita, displacement, outages, aftershock (Båth's law), relief capacity | population (cities as discs, rural population over admin-1 areas), GDP per capita | deaths |
+| disaster | earthquake intensity (Allen, Wald & Worden 2012 intensity prediction equation over the distance to a line rupture, down to its top: Wells & Coppersmith subsurface length × an uncertainty factor, strike drawn per run), USGS PAGER fatality curve per country (θ and β fitted on its own or its region's earthquakes) after a fitted +0.75 MMI shift, displacement, outages, aftershock (Båth's law), relief capacity | population (cities as discs, rural population over admin-1 areas), PAGER curves, GDP per capita | deaths |
 | trade | gravity bilateral flows × product share, pass-through, import elasticity, diversion, retaliation, tariff revenue | GDP, distance | lost imports |
 | generic | stock-and-flow impact from the origin with hub spillovers, attention and recovery; parameters from the event class and the analog library; always low confidence | population | people materially affected |
 
@@ -233,7 +243,7 @@ Deviations from the plan above, with the reason:
 
 **Uncertainty.** Summary metrics are medians with 5th–95th and 25th–75th percentiles across the ensemble; the timeline draws the band per step. Confidence per output is one rule (`engine.confidence`): low without data, in generic mode, or when more than 12 low-confidence priors drive the run.
 
-**Calibration.** `tests/test_backtests.py` runs six historical earthquakes against the real snapshot (median over 8 rupture strikes, snapshot 2026-11-30): five of six within 4×, geometric-mean bias about 0.8× on those five and 1.4× on all six, Gorkha 2015 overpredicted about 23×. θ for resilient stock is 13.4 (12.6–14.2), refit when city populations moved to UN World Urbanization Prospects 2025. Earlier fits: 13.2 for the published Allen, Wald & Worden (2012) rupture-distance equation on Natural Earth city populations, 14.1 for the uncited relation with a line rupture (Gorkha about 50×), 14.4 for a point source with partial rupture credit (Gorkha about 30×). The launch and epidemiology modules are not yet backtested: that needs historical-world snapshots (2007 for the iPhone, 2009 for H1N1), which the pipeline does not build yet.
+**Calibration.** Deaths use USGS PAGER's empirical fatality curve for each country (`worldsim/pager_fatality.json`, PAGER v2.2 via `scripts/pager_fatality.py`: 236 countries, 26 fitted on their own earthquakes, the rest on their region's; Kosovo takes Serbia's). PAGER fitted those curves against ShakeMap intensities, which run higher than the published equation's mean near faults and in basins, so one shift (`pager_shift`, +0.75 MMI, range 0.45–1.05) is added before the curve; it is fitted to minimize the mean |log10 error| over the six backtests in `tests/test_backtests.py` (median over 8 rupture strikes, snapshot 2026-11-30 with UN city populations): 0.26, five of six within 2×, geometric-mean bias 0.96×, Kahramanmaraş 2023 about 6× under (Turkey's curve predates its 2023 building failures). `theta_shift` (±0.5 MMI) carries the curve's uncertainty and a retrofit counterfactual. This replaced (2026-11-29) a single curve with θ from GDP per capita and one β, whose mean |log10 error| was 0.50 on the same snapshot (θ 13.4 after the UN city populations; Gorkha 24× over, Kumamoto 3.7× over); a probe of a quake under Tokyo found that curve matched the government's total estimate only because it was too lethal at MMI 6.5–7.5 while the shaking itself was too weak. Known limits: a uniform shift cannot follow basin amplification (under Tokyo the model gives about a quarter of the Cabinet Office's 5,300 collapse deaths), and fire is not modeled (about two-thirds of that estimate's 18,000 deaths). Earlier fits of that curve: 13.2 for the published Allen, Wald & Worden (2012) rupture-distance equation on Natural Earth city populations, 14.1 for the uncited relation with a line rupture (Gorkha about 50×), 14.4 for a point source with partial rupture credit (Gorkha about 30×). The launch and epidemiology modules are not yet backtested: that needs historical-world snapshots (2007 for the iPhone, 2009 for H1N1), which the pipeline does not build yet.
 
 **Performance** (M-series laptop, Chrome, 2026-10-20): 7,312 persona dots at 16× playback, 103 fps average, p95 frame 17 ms; 15,000 synthetic points with continuous pan and zoom, 104 fps average, p95 9 ms, one 479 ms cluster rebuild. First frame of a launch run about 0.6 s, of an outbreak run about 4 s (24-run ensemble of 365 daily steps).
 
@@ -256,6 +266,7 @@ Deviations from the plan, with the reason:
 | Role | Model | When | Writes |
 |---|---|---|---|
 | Intake | Opus 5.5, low | `POST /runs` | event fields, plausibility verdict (impossible → clarifying question) |
+| Researcher | Opus 5.5, medium, web search + fetch | setup, first, scoped runs only | `spec.research`: cited findings `web:<n>` the roles below may cite |
 | Calibrator | Sonnet 5.5, medium | setup, parallel | origin-`llm` assumptions that narrow module priors |
 | Actors | Sonnet 5.5, medium | setup, parallel, when the module has a policy menu | `spec.policies` + their prior centers |
 | Crowds | Haiku 5.5, low | setup, parallel, when the module has behavior dimensions | `spec.behavior` stances |
@@ -271,11 +282,33 @@ Deviations from the plan, with the reason:
 
 **Crowd behavior.** A module's `behavior_dims` (epidemiology: contact reduction, compliance; launch: adoption willingness) take stance labels per cluster (origin country, World Bank income groups). Code maps each label to a multiplier band and makes it a prior `beh_<cluster>_<dim>`, appended after the module's priors so earlier draws are unchanged.
 
-**Evaluation.** `evals/scale_cases.jsonl` phrases eleven historical events as prompts; `tests/test_scale_eval.py` scores reach class and magnitude band against the analog library on the real snapshot (2026-11-24: reach 8 of 11, within 10× in 7 of 10) and fails below floors of 7 and 6. The published intensity equation shakes distant sites less than the uncited relation before it, which had put Syria (Kahramanmaraş) and India (Gorkha) inside the damaging zone; those two now stay regional. Origins and epicenters come from `apps/web/data/places.json` (Natural Earth 1:50m, which also places personas) and then a lookup-only gazetteer, `apps/web/data/gazetteer.json` (Natural Earth 1:10m, population ≥ 50,000; `apps/web/scripts/fetch-gazetteer.mjs`), matched only as capitalized in the prompt.
+**Evaluation.** `evals/scale_cases.jsonl` phrases eleven historical events as prompts; `tests/test_scale_eval.py` scores reach class and magnitude band against the analog library on the real snapshot (2026-11-30, UN city populations: reach 8 of 11, within 10× in 8 of 10, up from 7 with the PAGER country curves) and fails below floors of 7 and 6. The published intensity equation shakes distant sites less than the uncited relation before it, which had put Syria (Kahramanmaraş) and India (Gorkha) inside the damaging zone; those two now stay regional. Origins and epicenters come from `apps/web/data/places.json` (Natural Earth 1:50m, which also places personas) and then a lookup-only gazetteer, `apps/web/data/gazetteer.json` (Natural Earth 1:10m, population ≥ 50,000; `apps/web/scripts/fetch-gazetteer.mjs`), matched only as capitalized in the prompt.
 
 **Concurrency.** `Budget.allow` reserves a call before it is made, so the eight concurrent voice workers cannot overshoot a call cap. Every stream of a run holds `Run.lock` while it runs the pipeline, so a second stream or a report request waits and then replays; `api.get_run` hands concurrent first requests the same `Run`.
 
 Not built: per-persona LLM agents, per-step LLM decisions inside a run, an LLM orchestrator, fine-tuning. Actors do not yet replace the hard-coded institution personas, and disaster, trade and generic have no crowd dimensions.
+
+### M7 (in progress): research engine, Phase 1
+
+Design: `docs/superpowers/specs/2026-11-28-research-engine-design.md`. Plan: `docs/superpowers/plans/2026-11-28-research-engine-phase1.md`.
+
+**Researcher** (`agents.researcher`, prompt `agent_researcher.md`, Sonnet 5.5, medium) runs first in setup, alone, for at most `WORLDSIM_RESEARCH_CAP_S` (90 s) and $0.50, with Anthropic's `web_search_20260209` and `web_fetch_20260209` server tools beside the read-only evidence tools. `llm.agent` passes server tools through unchanged, resumes `pause_turn`, collects the text of every fetched page, bills searches at $0.01 each, and caches the pages with the answer, so a cache hit makes no web call.
+
+**Findings** (`models.Finding`, `worldsim/research.py`). The model proposes a claim, value, URL and verbatim excerpt; code decides the rest. `verify` requires the excerpt on a page the researcher fetched (case and whitespace aside) with the value in the excerpt, and every other number of the claim (a date, the event's magnitude) somewhere on that page (`voices.numbers_ok`; ruled 2026-11-29 after the live check, when the excerpt-only rule verified 4 of 10). A space-grouped number ("1 000") reads as 1000, and digits inside a name (H5N1) are not numbers. Fetched PDFs are read with pypdf. `grade` maps the publisher's domain through `library/sources.json` to government, peer-reviewed or other; preprint hosts and republishers (ReliefWeb) are always other, and a finding is official or peer-reviewed only when verified. The dossier (at most 20) is stored in the run file as `agents.dossier`; replays and branches never research again.
+
+**Use.** Every later role (calibrator, actors, re-plan, crowds, scale assessor, critic) gets the dossier as citable evidence. Unverified findings stay citable but add no numbers to the allowed-numbers text, and appear in role messages by topic only, so a number the researcher made up cannot reach prose. A calibrator value that exactly equals a cited verified official or peer-reviewed finding keeps that finding's tier (`Prior.tier`); every other agent value stays unverified. The report gains section 13, Research; the data drawer lists the findings. The run budget is $1.50 (`WORLDSIM_LLM_MAX_USD`), 100 calls.
+
+Not yet: simulated today from the snapshot, the world-now brief and daily job (Phase 2), the reviewed parameter and event library (Phase 3).
+
+### Scoped runs and place research (2026-11-28)
+
+**Scope.** The chat's "Where" field (a `<datalist>` over `GET /scopes`) limits a run to a country, a region (the snapshot's continents, UN subregions and World Bank regions, plus the EU) or a state or province. `geo.resolve_scope` turns the label into `spec.scope`; an unknown or ambiguous name, or a state without a population figure, is a 400 with what to pick instead. Branches inherit the scope; the seed ignores it, so a scoped run is paired with its whole-world twin.
+
+**Contained.** `engine.prepare` builds personas only for the scope (`build_population(only=…)`; for a state, the 1:10m gazetteer cities inside its polygon plus "Rest of <state>", summing to its Wikidata population, with the country's age, income and urban shares). `Context` derives every country list from those locations, so the epidemiology, disaster, launch and generic modules simulate only the place with no module changes. Two things keep the rest of the world in the arithmetic: `Context.outside` adds left-out countries to the travel gravity denominator, so travel toward them leaves the run instead of landing inside it (`tests/test_scope.py` checks the scoped matrix equals the whole-world one restricted to the scope), and a state's "Rest of" population spreads over that state's polygon only. An event that starts somewhere must start inside the scope: a place named outside it is a clarifying question; no place defaults to the capital (country) or the largest city (state), or is asked about (region). Trade is the exception (`Module.contained = False`): tariffs act between the named countries and divert trade worldwide, so it runs on the world and the scope limits what is shown (`Context.p_visible`: personas, deltas, bubbles, report rankings). Whole-world runs are unchanged: golden runs, backtests and the scale eval pass as before.
+
+**Research.** A scoped run's brief names its place (`agents.place_brief`, in every role's input), so the researcher above researches that place, down to the state when one is named. The first version on this branch had its own scoped-place researcher (`llm.research`, API citations, `web:<n>` findings in `spec.research`); it was removed when the branches landed on 2026-12-09, and the page-verified findings above replace it. The report's "Place" section (JSON `place`, Markdown and the report page) lists the scope and the population basis.
+
+Not built: separate parameter values per country inside a multi-country region (research sets region-wide values); age and income data below country level; an outline of the scoped state on the map; typing "only in Japan" in the prompt instead of using the picker.
 
 ## 10. Open decisions
 

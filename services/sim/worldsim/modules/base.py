@@ -33,11 +33,12 @@ class Prior:
     origin: str = 'model'
     confidence: str = 'low'
     source: str | None = None
+    tier: str | None = None  # set only when an agent placed the exact value of a verified official or peer-reviewed finding
 
     def assumption(self, overridden: bool = False) -> Assumption:
         return Assumption(id=self.key, text=self.text, value=round(self.value, 6), unit=self.unit,
                           origin='user' if overridden else self.origin, confidence='high' if overridden else self.confidence,
-                          source=self.source, editable=True, low=self.low, high=self.high)
+                          source=self.source, editable=True, low=self.low, high=self.high, tier=None if overridden else self.tier)
 
     def sample(self, rng: np.random.Generator) -> float:
         lo, hi = min(self.low, self.value), max(self.high, self.value)
@@ -98,8 +99,11 @@ class Trajectory:
 class Context:
     """Arrays for one scenario. Built once per run request; shared by every ensemble member."""
 
-    def __init__(self, world: World, pop: Population, spec: ScenarioSpec, institutions: list[Institution]):
+    def __init__(self, world: World, pop: Population, spec: ScenarioSpec, institutions: list[Institution], outside: dict | None = None):
         self.world, self.pop, self.spec = world, pop, spec
+        # countries left out of a scoped run ({pop, gdp_pc, lat, lon} arrays): gravity shares still count them, so
+        # travel toward them leaves the run instead of landing inside it; empty for the whole world
+        self.outside = outside or {k: np.zeros(0) for k in ('pop', 'gdp_pc', 'lat', 'lon')}
         self.steps = math.ceil(spec.horizon_days / spec.step_days)
         self.dt = spec.step_days
         locs = pop.locations
@@ -114,6 +118,7 @@ class Context:
         self.C = len(self.iso3)
         self.loc_c = np.array([self.c_idx[l.iso3] for l in locs])
         self.c_pop = np.bincount(self.loc_c, weights=self.loc_pop, minlength=self.C)
+        self.reach_pop = self.c_pop  # population a reach class is measured against; a state run uses its country's (engine.prepare)
         self.c_name = [world.countries[c].name if c in world.countries else c for c in self.iso3]
         self.c_lat = np.array([world.countries[c].lat for c in self.iso3])
         self.c_lon = np.array([world.countries[c].lon for c in self.iso3])
@@ -139,6 +144,9 @@ class Context:
         self.institutions = institutions
         self.I = len(institutions)
         self.i_c = np.array([self.c_idx.get(i.iso3, 0) for i in institutions], dtype=int)
+        # what the map, voices and report show: everyone, except in a scoped run of a module that is not contained
+        self.p_visible = np.ones(self.P, bool)
+        self.i_visible = np.ones(self.I, bool)
         # country indicators as arrays (nan when missing)
         def ind(key):
             return np.array([world.countries[c].get(key) if c in world.countries and world.countries[c].get(key) is not None else np.nan
@@ -167,12 +175,20 @@ class Context:
         Outbound share scales with income: base_rate × sqrt(GDP per capita / 10k), capped at 4× base. Destinations
         weight GDP and population over distance. A model, not observed flight data (OpenFlights ingestion is pending).
         """
-        g = np.nan_to_num(self.gdp_pc, nan=np.nanmedian(self.gdp_pc) if np.isfinite(self.gdp_pc).any() else 5000.0)
+        o = self.outside
+        g_all = np.concatenate([self.gdp_pc, o['gdp_pc']])
+        fill = np.nanmedian(g_all) if np.isfinite(g_all).any() else 5000.0
+        g = np.nan_to_num(self.gdp_pc, nan=fill)
         mass = np.sqrt(self.c_pop * np.maximum(g, 300)) + 1
         d = np.maximum(self.c_dist, 150)
         w = (mass[None, :]) / d ** 1.2
         np.fill_diagonal(w, 0)
-        w /= w.sum(axis=1, keepdims=True) + 1e-12
+        den = w.sum(axis=1, keepdims=True)
+        if len(o['pop']):  # destinations outside a scoped run: their travellers leave it
+            om = np.sqrt(o['pop'] * np.maximum(np.nan_to_num(o['gdp_pc'], nan=fill), 300)) + 1
+            od = np.maximum(np.stack([haversine_km(self.c_lat[i], self.c_lon[i], o['lat'], o['lon']) for i in range(self.C)]), 150)
+            den = den + (om[None, :] / od ** 1.2).sum(axis=1, keepdims=True)
+        w /= den + 1e-12
         out = np.minimum(base_rate * np.sqrt(np.maximum(g, 300) / 10000), 4 * base_rate)
         return w * out[:, None]
 
@@ -319,6 +335,9 @@ class Module:
     explain_keys: list[tuple[str, str]] = [('population', 'population'), ('gdp_per_capita_usd', 'GDP per capita $')]
     policy_menu: dict[str, dict] = {}  # what actor agents may decide in this module (see fire_policies)
     behavior_dims: dict[str, str] = {}  # population behaviors crowd agents may shift (see behavior)
+    # With a scope, a contained module simulates only the scoped place; one that is not (trade: its flows need the
+    # world) simulates the world and shows only the place (Context.p_visible)
+    contained = True
 
     def priors(self, ctx: Context) -> list[Prior]:
         raise NotImplementedError

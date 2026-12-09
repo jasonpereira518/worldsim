@@ -2,6 +2,8 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { basisLabel, tierOf, type Report } from '@/lib/sim/types';
+
+const RESEARCH_TIER = { government: 'official', peer_reviewed: 'peer-reviewed', other: 'other' } as const;
 import BandChart from '../BandChart';
 import ScaleCard from '../ScaleCard';
 import { fmtNum } from '../format';
@@ -52,6 +54,21 @@ function WhoDecided({ d }: { d: NonNullable<Report['decisions']> }) {
         </>
       )}
     </div>
+  );
+}
+
+/** The scoped place: what was simulated and its population basis (the researcher's findings are in section 13). */
+function Place({ p }: { p: NonNullable<Report['place']> }) {
+  return (
+    <section>
+      <h2 className="mt-10 mb-3 break-after-avoid border-b border-line pb-1 text-[15px] font-medium">Place</h2>
+      <p>
+        <span className="font-medium">{p.scope.label}</span>.{' '}
+        {p.contained ? 'Only this place is simulated; nothing enters from or leaves for the rest of the world.'
+          : 'The trade model runs on the world (tariffs divert trade worldwide); the map, voices and rankings show only this place.'}{' '}
+        People represented: <span className="num">{fmtNum(p.people)}</span>. <span className="text-muted">Population basis: {p.basis}.</span>
+      </p>
+    </section>
   );
 }
 
@@ -159,6 +176,8 @@ export default function ReportView({ runId }: { runId: string }) {
       <p className="text-[15px] leading-snug">{r.headline}</p>
       <div className="mt-3"><BandChart bands={r.series.band} total={r.series.band.length - 1} height={60} unit={r.series.unit} playhead={r.series.band.length - 1} /></div>
 
+      {r.place && <Place p={r.place} />}
+
       <H n={2}>Scale and plausibility</H>
       {r.scale ? <ScaleCard scale={r.scale} full /> : <p className="text-muted">Not assessed for this run.</p>}
 
@@ -245,6 +264,18 @@ export default function ReportView({ runId }: { runId: string }) {
             <td className={`py-1 pl-2 ${tierOf(a) === 'guess' ? 'italic text-muted' : ''}`}>{basisLabel(a)}</td><td className="py-1">{a.confidence}</td></tr>
         ))}</tbody>
       </table>
+      {r.research?.length ? <>
+        <H n={13}>Research</H>
+        <p className="text-[11px]">{r.research.filter((f) => f.verified && f.tier !== 'other').length} of {r.research.length} researched facts are official or peer-reviewed and were checked against the page they quote. Agents could cite them; they change no number themselves.</p>
+        <table className="mt-2 w-full text-[11px]">
+          <thead><tr className="text-left text-[10px] text-muted"><th className="py-1 font-normal">Fact</th><th className="py-1 text-right font-normal">Value</th><th className="py-1 pl-2 font-normal">Publisher</th><th className="py-1 font-normal">Basis</th><th className="py-1 font-normal">As of</th></tr></thead>
+          <tbody>{r.research.map((f) => (
+            <tr key={f.id} className="border-t border-line" title={f.excerpt}><td className="py-1 pr-2">{f.claim}<a href={f.url} target="_blank" rel="noreferrer" className="block truncate text-[10px] text-muted underline">{f.url}</a></td>
+              <td className="num py-1 text-right">{f.value ?? ''} {f.unit ?? ''}</td><td className="py-1 pl-2">{f.publisher}</td>
+              <td className={`py-1 ${f.verified && f.tier !== 'other' ? '' : 'italic text-muted'}`}>{f.verified ? RESEARCH_TIER[f.tier] : 'unverified'}</td><td className="num py-1">{f.as_of ?? ''}</td></tr>
+          ))}</tbody>
+        </table>
+      </> : null}
       <p className="mt-4 text-[10px] text-muted">Run <span className="num">{String(run.run_id)}</span> · seed <span className="num">{String(run.seed)}</span> · engine {String(run.engine)} · snapshot <span className="num">{String(run.snapshot)}</span> · ensemble {String(run.ensemble_size)} (median member {String(run.median_member)}) · parser {String(run.parser)}. Replaying this seed and configuration reproduces the run.</p>
     </main>
   );

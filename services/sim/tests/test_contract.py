@@ -9,7 +9,8 @@ from worldsim import models
 
 TS = (Path(__file__).resolve().parents[3] / 'apps' / 'web' / 'src' / 'lib' / 'sim' / 'types.ts').read_text()
 PAIRS = ['Assumption', 'Intervention', 'ScenarioSpec', 'Persona', 'Delta', 'Bubble', 'SimEvent', 'Frame', 'SummaryMetric', 'Summary', 'RunConfig',
-         'Plausibility', 'PriorTail', 'EscalationBranch', 'AnalogBand', 'ScaleHypothesis', 'AgentStep', 'Policy', 'CrowdStance']
+         'Plausibility', 'PriorTail', 'EscalationBranch', 'AnalogBand', 'ScaleHypothesis', 'AgentStep', 'Policy', 'CrowdStance', 'Finding', 'AppliesTo',
+         'Scope']
 
 
 def ts_fields(name: str) -> dict[str, bool]:
@@ -32,7 +33,7 @@ def test_every_assumption_carries_a_source_tier():
     A = lambda id_, origin: models.Assumption(id=id_, text='x', origin=origin, confidence='low')
     assert A('r0', 'model').tier == 'peer_reviewed'          # audited (docs/DATA-AUDIT.md)
     assert A('latent_days', 'model').tier == 'government'
-    assert A('theta_rich', 'model').tier == 'fit'
+    assert A('pager_shift', 'model').tier == 'fit'
     assert A('r0', 'llm').tier == 'guess'                    # an agent's value is not the paper's value
     assert A('r0', 'user').tier == 'user'                    # the user's premise
     assert A('market_ceiling', 'model').tier == 'guess'      # not listed: unverified

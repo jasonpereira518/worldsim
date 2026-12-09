@@ -36,7 +36,8 @@ describe.skipIf(!hasSnapshot)('data store (needs `python -m pipeline run`)', () 
     const now = await getCatalog();
     expect(now.find((e) => e.id === 'wb_wdi')).toMatchObject({ license: 'CC BY 4.0', fetch_status: 'live' });
     expect(now.every((e) => e.license && e.confidence && e.snapshot_id)).toBe(true);
-    const later = await getCatalog(Date.now() + 4 * 365 * 86_400_000);
+    // one day past the longest refresh window (UN WUP: 5 years), so every source has outlived its own
+    const later = await getCatalog(Date.now() + (Math.max(...now.map((e) => e.max_age_days)) + 1) * 86_400_000);
     expect(later.filter((e) => e.fetch_status !== 'unavailable').every((e) => e.stale && e.freshness === 'stale')).toBe(true);
   });
 

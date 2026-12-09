@@ -79,6 +79,10 @@ def test_numbers_ok():
     assert numbers_ok('12.5 cases per 100k', 'cases 3 → 12.5 per 100k')
     assert not numbers_ok('40% of us', 'cases 3 → 12.5')
     assert numbers_ok('1,200 deaths, 1.50 per 100k', 'deaths 1200; rate 1.5 per 100k')  # separators and trailing zeros normalized
+    assert numbers_ok('1,000 cases in 25 countries', 'Globally, 1 000 cases were reported from 25 countries')  # WHO's space separator
+    assert numbers_ok('12500', 'about 12 500 people') and numbers_ok('130', 'Viet Nam 112 57 0 130 65')
+    assert not numbers_ok('1,000 cases', '100 cases') and not numbers_ok('2000', '20 00')  # groups are exactly three digits
+    assert numbers_ok('H5N1 and PM2 cases', 'cases') and not numbers_ok('COVID-19 deaths', 'deaths')  # digits inside a name are not numbers
     assert not numbers_ok('1,234,567 deaths', 'deaths 1,234')                   # a long number is one number
     assert not numbers_ok('Twelve countries closed borders', 'countries 3')    # invented counts in words
     assert not numbers_ok('half the city lost power', 'outages 300')

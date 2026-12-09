@@ -17,15 +17,17 @@ from typing import Callable, get_args
 
 import numpy as np
 
-from . import T0, analogs, llm
+from . import T0, analogs, llm, research
 from .evidence import Evidence, _obj
-from .models import (AgentStep, AnalogBand, Assumption, CrowdStance, EscalationBranch, EventType, Plausibility, Policy, PriorTail, ScaleHypothesis,
-                     ScenarioSpec, StanceLabel)
+from .models import (AgentStep, AnalogBand, Assumption, CrowdStance, EscalationBranch, EventType, Finding, Plausibility, Policy, PriorTail,
+                     ScaleHypothesis, ScenarioSpec, StanceLabel)
 from .modules.base import policy_rows, scope_mask
 from .scale import REACH
 from .voices import numbers_ok
 
 ROLES = {
+    'researcher': {'model': llm.MID_MODEL, 'effort': 'medium', 'prompt': 'agent_researcher', 'tools': ['get_country', 'search_analogs', 'list_priors'],
+                   'cap': 0.50, 'turns': 8},
     'intake': {'model': llm.MAIN_MODEL, 'effort': 'low', 'prompt': 'agent_intake', 'tools': ['find_place', 'get_country', 'search_analogs'],
                'cap': 0.12, 'turns': 3},
     'scale': {'model': llm.MAIN_MODEL, 'effort': 'medium', 'prompt': 'agent_scale',
@@ -38,7 +40,7 @@ ROLES = {
     'crowds': {'model': llm.FAST_MODEL, 'effort': 'low', 'prompt': 'agent_crowds', 'tools': [], 'cap': 0.04, 'turns': 1},
     'critic': {'model': llm.MID_MODEL, 'effort': 'low', 'prompt': 'agent_critic', 'tools': [], 'cap': 0.05, 'turns': 1},
 }
-RUNNING = {'calibrator': 'Checking model parameters against country data and past events',
+RUNNING = {'researcher': 'Researching the scenario on the web', 'calibrator': 'Checking model parameters against country data and past events',
            'actors': 'Deciding how governments and agencies respond', 'replan': 'Actors reviewing a first look at the outcome',
            'crowds': 'Judging how populations will behave'}
 MAX_POLICIES = 8
@@ -84,15 +86,16 @@ def slug(text: str, taken: set[str]) -> str:
     return s
 
 
-def run_role(role: str, user: str, schema: dict, ev: Evidence, budget: llm.Budget | None, audit: list | None = None) -> dict | None:
+def run_role(role: str, user: str, schema: dict, ev: Evidence, budget: llm.Budget | None, audit: list | None = None,
+             server_tools: list[dict] | None = None, fetched: dict[str, str] | None = None) -> dict | None:
     r = ROLES[role]
     b = budget.child(r['cap']) if budget else llm.Budget(max_usd=r['cap'])
     t0 = time.perf_counter()
     out = llm.agent(llm.prompt(r['prompt']).replace('{t0}', T0), user, schema, ev.tools(r['tools']), model=r['model'], effort=r['effort'],
-                    budget=b, max_turns=r['turns'])
+                    budget=b, max_turns=r['turns'], server_tools=server_tools, fetched=fetched)
     if audit is not None:
         audit.append({'role': role, 'model': r['model'], 'ok': out is not None, 'usd': round(b.usd, 5), 'calls': b.calls, 'cache_hits': b.cache_hits,
-                      'refusals': b.refusals, 'errors': b.errors, 'seconds': round(time.perf_counter() - t0, 2), 'evidence': sorted(ev.seen), 'output': out})
+                      'refusals': b.refusals, 'errors': b.errors, **({'searches': b.searches, 'fetches': b.fetches, 'pages_read': len(fetched or {})} if server_tools else {}), 'seconds': round(time.perf_counter() - t0, 2), 'evidence': sorted(ev.seen), 'output': out})
     return out
 
 
@@ -127,24 +130,85 @@ def scale_assessor(run, budget: llm.Budget | None = None, audit: list | None = N
     if not llm.enabled():
         return None
     spec, mod = run.config.spec, run.module
-    ev = Evidence(run.ctx.world, spec, run.priors)
+    ev = Evidence(run.ctx.world, spec, run.priors, dossier(run))
     _, name, unit = mod.outcome_spec[0]
     user = json.dumps({'title': spec.title, 'prompt': spec.prompt, 'event_type': spec.event_type, 'module': mod.name,
                        'origin': f'{spec.origin.name}, {spec.origin.country}' if spec.origin else 'global', 'start_date': spec.start_date,
                        'horizon_days': spec.horizon_days, 'mechanisms': spec.mechanisms, 'headline_outcome': f'{name} ({unit})',
-                       'plausibility': spec.plausibility.verdict if spec.plausibility else 'not assessed'}, indent=1)
+                       'plausibility': spec.plausibility.verdict if spec.plausibility else 'not assessed', **research_brief(run),
+                       **place_brief(spec, mod.contained)}, indent=1)
     out = run_role('scale', user, SCALE_SCHEMA, ev, budget, audit)
     return validate_scale(out, run, user + ' ' + ev.text()) if out else None
+
+
+def place_brief(spec: ScenarioSpec, contained: bool) -> dict:
+    """The scope, for every role's input (the researcher's too, so it researches the place). Empty for a whole-world run, so its inputs (and
+    cached answers) are unchanged."""
+    if spec.scope is None:
+        return {}
+    how = 'only this place is simulated' if contained else 'the model runs on the world; only this place is shown'
+    out: dict = {'scope': f'{spec.scope.label} ({how})'}
+    return out
 
 
 def scenario_brief(run) -> dict:
     spec = run.config.spec
     return {'title': spec.title, 'prompt': spec.prompt, 'event_type': spec.event_type, 'module': run.module.name,
             'origin': f'{spec.origin.name}, {spec.origin.country} ({spec.origin.iso3})' if spec.origin else 'global',
-            'start_date': spec.start_date, 'horizon_days': spec.horizon_days, 'actors': spec.actors, 'mechanisms': spec.mechanisms}
+            'start_date': spec.start_date, 'horizon_days': spec.horizon_days, 'actors': spec.actors, 'mechanisms': spec.mechanisms,
+            **research_brief(run), **place_brief(spec, run.module.contained)}
+
+
+def dossier(run) -> list[Finding]:
+    """The researcher's findings for this run, from the run file (so replays and branches make no call)."""
+    return [Finding(**f) for f in run.agent_state.get('dossier', [])]
+
+
+def research_brief(run) -> dict:
+    """What was researched, for a role's user message: {} without a dossier, so prompts (and cache keys) are unchanged."""
+    d = dossier(run)
+    # this message is part of the allowed numbers a role's prose is checked against, and web text is untrusted: only a
+    # verified official or peer-reviewed claim goes in as written; any other finding by its topic, digits removed
+    return {'research': [{'id': f.id, 'claim': f.claim, 'tier': f.tier} if f.verified and f.tier != 'other' else
+                         {'id': f.id, 'topic': re.sub(r'\d', '', f.applies_to.topic).strip(), 'tier': f.tier if f.verified else 'unverified'}
+                         for f in d]} if d else {}
 
 
 Setup = tuple[AgentStep, Callable[[ScenarioSpec], None] | None]
+
+SERVER_TOOLS = [{'type': 'web_search_20260209', 'name': 'web_search', 'max_uses': 8}, {'type': 'web_fetch_20260209', 'name': 'web_fetch', 'max_uses': 6,
+                                                                                                  'max_content_tokens': 20000}]
+MAX_FINDINGS = 20
+_S, _N = {'type': 'string'}, {'type': ['string', 'null']}
+RESEARCHER_SCHEMA = _obj({'findings': {'type': 'array', 'items': _obj({
+    'claim': _S, 'value': {'type': ['number', 'null']}, 'unit': _S, 'as_of': _N, 'url': _S, 'publisher': _S, 'excerpt': _S,
+    'iso3': {'type': 'array', 'items': _S}, 'prior_keys': {'type': 'array', 'items': _S}, 'topic': _S})}})
+
+
+def researcher(run, budget: llm.Budget | None = None, audit: list | None = None) -> Setup:
+    """Web research for this scenario before the other setup roles. The model proposes findings; research.make_finding
+    grades each by publisher and keeps it unverified unless its excerpt is on a page it fetched with the value it
+    states. The dossier goes into the run file; it changes no number itself (later roles cite it, inside their ranges)."""
+    role, spec = 'researcher', run.config.spec
+    ev = Evidence(run.ctx.world, spec, run.priors)
+    user = json.dumps({**scenario_brief(run),
+                       'parameters': [{'key': p.key, 'meaning': p.text, 'unit': p.unit} for p in run.priors if p.high > p.low],
+                       'policy_options': [it['label'] for it in run.module.policy_menu.values()], 'behaviors': run.module.behavior_dims}, indent=1)
+    pages: dict[str, str] = {}
+    out = run_role(role, user, RESEARCHER_SCHEMA, ev, budget, audit, server_tools=SERVER_TOOLS, fetched=pages)
+    if not out:
+        return AgentStep(role=role, model=ROLES[role]['model'], status='failed', summary='No usable answer; setup continues without research.'), None
+    import datetime as dt
+    retrieved, keys, found = dt.date.today().isoformat(), {p.key for p in run.priors}, {}
+    for raw in out.get('findings', [])[:MAX_FINDINGS]:
+        f = research.make_finding({**raw, 'prior_keys': [k for k in raw.get('prior_keys') or [] if k in keys]}, pages, retrieved)
+        found.setdefault(f.id, f)
+    findings = list(found.values())
+    c = research.counts(findings)
+    summary = f'{len(findings)} fact{"s" if len(findings) != 1 else ""}: {c["government"]} official, {c["peer_reviewed"]} peer-reviewed, {c["other"]} other.'
+    usd = audit[-1]['usd'] if audit else 0.0
+    return AgentStep(role=role, model=ROLES[role]['model'], status='done', summary=summary, usd=usd, evidence=[f.id for f in findings]), \
+        lambda s: run.agent_state.__setitem__('dossier', [f.model_dump() for f in findings])  # applied only if in time
 
 
 def calibrator(run, budget: llm.Budget | None = None, audit: list | None = None) -> Setup:
@@ -153,7 +217,8 @@ def calibrator(run, budget: llm.Budget | None = None, audit: list | None = None)
     spec, role = run.config.spec, 'calibrator'
     pinned = set(run.overrides) | {a.id for a in spec.assumptions if a.origin == 'user'}
     open_priors = {p.key: p for p in run.priors if p.high > p.low and p.key not in pinned}
-    ev = Evidence(run.ctx.world, spec, list(open_priors.values()))
+    ev = Evidence(run.ctx.world, spec, list(open_priors.values()), dossier(run))
+    official = {f.id: f for f in ev.findings if f.verified and f.tier in ('government', 'peer_reviewed') and f.value is not None}
     user = json.dumps({**scenario_brief(run), 'locked_by_user': sorted(pinned)}, indent=1)
     out = run_role(role, user, CALIBRATOR_SCHEMA, ev, budget, audit)
     if not out:
@@ -173,9 +238,13 @@ def calibrator(run, budget: llm.Budget | None = None, audit: list | None = None)
             lo, hi = p.low, p.high
         why = clean_text(pr.get('rationale'), allowed)
         refs = '; '.join(f'{ev.seen[i]["title"]} ({ev.seen[i]["source"]})' for i in cites[:3])
-        accepted.append(Assumption(id=key, text=p.text, value=round(min(max(pr['value'], lo), hi), 6), unit=p.unit, origin='llm',
+        value = round(min(max(pr['value'], lo), hi), 6)
+        # the published value itself (a cited, verified official or peer-reviewed finding, matched exactly) keeps its tier
+        match = next((official[i] for i in cites if i in official and key in official[i].applies_to.prior_keys
+                      and abs(official[i].value - value) <= 1e-9 * max(1.0, abs(value))), None)
+        accepted.append(Assumption(id=key, text=p.text, value=value, unit=p.unit, origin='llm',
                                    confidence=p.confidence, source=f'calibrator (AI): {why} Evidence: {refs}'.strip(), editable=True,
-                                   low=round(lo, 6), high=round(hi, 6)))
+                                   low=round(lo, 6), high=round(hi, 6), tier=match.tier if match else None))
         cited.update(cites)
     summary = f'Set {len(accepted)} parameter{"s" if len(accepted) != 1 else ""} from evidence' + \
               (f'; discarded {rejected} without a valid key or evidence' if rejected else '') + '.'
@@ -255,7 +324,7 @@ def actors(run, budget: llm.Budget | None = None, audit: list | None = None) -> 
     fires (its trigger crosses the threshold in that ensemble member) and what it does."""
     role, spec = 'actors', run.config.spec
     menu, scopes = policy_menu(run)
-    ev = Evidence(run.ctx.world, spec)
+    ev = Evidence(run.ctx.world, spec, findings=dossier(run))
     user = json.dumps({**scenario_brief(run), 'policy_menu': menu, 'scopes': scopes}, indent=1)
     out = run_role(role, user, actors_schema(menu, scopes), ev, budget, audit)
     if not out:
@@ -274,7 +343,7 @@ def replan(run, budget: llm.Budget | None = None, audit: list | None = None, *, 
     it fired and when) and may revise once. Unchanged policies keep their ids; the first plan stays in the run file."""
     role, before = 'replan', current_plan(run)
     menu, scopes = policy_menu(run)
-    ev = Evidence(run.ctx.world, run.config.spec)
+    ev = Evidence(run.ctx.world, run.config.spec, findings=dossier(run))
     names = {p.id: f'{p.actor_label}: {p.action} ({p.scope})' for p in run.config.spec.policies}
     first = {**look, 'fired': {names.get(k, k): v for k, v in look['fired'].items()}}
     user = json.dumps({**scenario_brief(run), 'policy_menu': menu, 'scopes': scopes, 'current_plan': before, 'first_look': first}, indent=1)
@@ -301,6 +370,8 @@ def clusters(run, ev: Evidence) -> list[dict]:
     out = []
     for cid in (['origin'] if run.config.spec.origin else []) + [f'group:{g}' for g in groups]:
         mask = scope_mask(ctx, cid)
+        if not mask.any():  # an income group with no country in a scoped run
+            continue
         cs = [w.countries[ctx.iso3[i]] for i in np.flatnonzero(mask) if ctx.iso3[i] in w.countries]
         pop = sum(ctx.c_pop[i] for i in np.flatnonzero(mask))
         data = {'countries': len(cs), 'population': round(float(pop))}
@@ -319,7 +390,7 @@ def crowds(run, budget: llm.Budget | None = None, audit: list | None = None) -> 
     """Stances per population cluster on the module's behavior dimensions, as labels. Code turns each label into a
     multiplier band (a prior), so the agent never sets a number."""
     role, dims = 'crowds', run.module.behavior_dims
-    ev = Evidence(run.ctx.world, run.config.spec)
+    ev = Evidence(run.ctx.world, run.config.spec, findings=dossier(run))
     cl = clusters(run, ev)
     labels = list(get_args(StanceLabel))
     schema = _obj({'stances': {'type': 'array', 'items': _obj({'cluster': {'type': 'string', 'enum': [c['id'] for c in cl]},
@@ -347,7 +418,7 @@ def crowds(run, budget: llm.Budget | None = None, audit: list | None = None) -> 
                      evidence=sorted({i for st in stances for i in st.evidence})), apply
 
 
-SETUP: dict[str, Callable] = {'calibrator': calibrator, 'actors': actors, 'replan': replan, 'crowds': crowds}
+SETUP: dict[str, Callable] = {'researcher': researcher, 'calibrator': calibrator, 'actors': actors, 'replan': replan, 'crowds': crowds}
 
 
 def setup_roles(run) -> list[str]:
@@ -375,7 +446,7 @@ def critic(run, facts: str, budget: llm.Budget | None = None, audit: list | None
     """Judgment flags on a finished run (rule checks live in report.rule_flags). Flags only: it never changes a number."""
     if not llm.enabled():
         return []
-    out = run_role('critic', facts, CRITIC_SCHEMA, Evidence(run.ctx.world), budget, audit)
+    out = run_role('critic', facts, CRITIC_SCHEMA, Evidence(run.ctx.world, findings=dossier(run)), budget, audit)
     flags = []
     for f in (out or {}).get('flags', [])[:4]:
         text = clean_text(f.get('text'), facts)

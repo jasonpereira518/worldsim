@@ -10,7 +10,9 @@ from pipeline.store import latest, parquet
 SNAP = latest()
 pytestmark = pytest.mark.skipif(SNAP is None, reason='no snapshot yet: run `python -m pipeline run`')
 PROVENANCE = ['source', 'as_of', 'confidence', 'license', 'retrieved']
-TABLES = ['catalog', 'countries', 'country_groups', 'indicators', 'admin1', 'companies', 'company_legal', 'company_sites', 'company_financials']
+TABLES = ['catalog', 'countries', 'country_groups', 'indicators', 'admin1', 'companies', 'company_legal', 'company_sites', 'company_financials',
+          'events_now']
+FEEDS = {'gdacs_events': 'gdacs', 'reliefweb_disasters': 'reliefweb', 'who_don': 'who_don', 'usgs_significant': 'usgs'}
 
 
 def sql(q: str):
@@ -33,7 +35,7 @@ def test_every_row_has_provenance(table):
 def test_catalog_lists_every_source():
     rows = {r[0]: r[1:] for r in sql('SELECT id, license, confidence, fetch_status, as_of FROM {catalog}')}
     assert set(rows) >= {'ne_admin0_50m', 'ne_admin1_10m', 'wb_wdi', 'wb_classification', 'wikidata_companies', 'gleif_lei',
-                         'sec_edgar_companyfacts', 'ne_populated_places_50m'}
+                         'sec_edgar_companyfacts', 'ne_populated_places_50m', *FEEDS}
     for id_, (license_, confidence, status, as_of) in rows.items():
         assert license_ and confidence, id_
         assert status == 'unavailable' or as_of is not None, id_
@@ -54,6 +56,27 @@ def test_admin1():
     n, orphans = sql("""SELECT count(*), count(*) FILTER (WHERE iso3 NOT IN (SELECT iso3 FROM {countries})) FROM {admin1}""")[0]
     assert n >= 3500 and orphans == 0
     assert sql("SELECT count(*) FROM {admin1} WHERE iso3 = 'VNM'")[0][0] >= 50
+
+
+# Wikidata admin-1 populations (snapshots from 2026-11-28 on)
+@pytest.mark.skipif(SNAP is None or not (SNAP / 'admin1_population.parquet').exists(), reason='snapshot predates the admin-1 population job')
+def test_admin1_population():
+    pop = f"read_parquet('{parquet(SNAP, 'admin1_population')}')"
+    q = lambda s: sql(s.replace('{pop}', pop))
+    n, k = q('SELECT count(*), count(population) FROM {pop}')[0]
+    assert n >= 3500 and k / n >= 0.7  # 3,605 of 4,304 codes on 2026-11-28
+    nat = "(SELECT iso3, arg_max(value, year) wb FROM {indicators} WHERE key = 'population' GROUP BY iso3)"
+    over = q(f"""SELECT p.iso_3166_2 FROM {{pop}} p JOIN (SELECT DISTINCT iso3, iso_3166_2 FROM {{admin1}}) a USING (iso_3166_2)
+                 JOIN {nat} n USING (iso3) WHERE p.population > n.wb * 1.05""")
+    assert len(over) <= 3, over  # no state larger than its country
+    ca = q("SELECT population, year FROM {pop} WHERE iso_3166_2 = 'US-CA'")[0]
+    assert 3.5e7 < ca[0] < 4.2e7 and ca[1] >= 2020
+    # where a country's units all have a figure, they should add up to roughly its World Bank total (old censuses and
+    # Natural Earth units that differ from ISO subdivisions explain the rest)
+    rows = q(f"""WITH u AS (SELECT DISTINCT a.iso3, a.iso_3166_2, p.population FROM {{admin1}} a JOIN {{pop}} p USING (iso_3166_2))
+                 SELECT sum(population) / n.wb FROM u JOIN {nat} n USING (iso3)
+                 GROUP BY u.iso3, n.wb HAVING count(*) = count(population) AND count(*) >= 5 AND n.wb >= 1e7""")
+    assert len(rows) >= 30 and sum(0.7 <= r[0] <= 1.3 for r in rows) / len(rows) >= 0.75  # 46 of 54 on 2026-11-28
 
 
 # World Bank classification
@@ -120,3 +143,19 @@ def test_company_financials():
     rev = sql("SELECT value, unit, form, period_end FROM {company_financials} WHERE company_id = 'apple' AND metric = 'revenue'")[0]
     assert 2e11 < rev[0] < 1e12 and rev[1] == 'USD' and rev[2].startswith('10-K') and str(rev[3]) >= '2024-09-01'
     assert sql("SELECT count(*) FROM {company_financials} WHERE metric = 'revenue' AND value <= 0")[0][0] == 0
+
+
+# Live feeds (GDACS, ReliefWeb, WHO DON, USGS)
+def test_events_now():
+    status = dict(sql('SELECT id, fetch_status FROM {catalog}'))
+    counts = dict(sql('SELECT source_id, count(*) FROM {events_now} GROUP BY 1'))
+    for job, source_id in FEEDS.items():
+        assert (counts.get(source_id, 0) > 0) == (status[job] != 'unavailable'), f'{job}: {status[job]}, {counts.get(source_id, 0)} rows'
+    assert sql("SELECT error FROM {catalog} WHERE id = 'reliefweb_disasters' AND fetch_status = 'unavailable' AND error IS NULL") == []
+    # one row per (event, country): no duplicates, NULL iso3 included
+    assert sql("SELECT id, iso3 FROM {events_now} GROUP BY id, iso3 HAVING count(*) > 1") == []
+    assert sql("SELECT count(*) FROM {events_now} WHERE iso3 IS NOT NULL AND iso3 NOT IN (SELECT iso3 FROM {countries})")[0][0] <= 3
+    # nothing starts after it was retrieved, and the USGS window is the past 30 days
+    assert sql("SELECT count(*) FROM {events_now} WHERE started_at > retrieved + INTERVAL 1 DAY")[0][0] == 0
+    assert sql("SELECT count(*) FROM {events_now} WHERE source_id = 'usgs' AND started_at < retrieved - INTERVAL 32 DAY")[0][0] == 0
+    assert sql("SELECT count(*) FROM {events_now} WHERE source_id = 'usgs' AND (magnitude IS NULL OR lat IS NULL)")[0][0] == 0

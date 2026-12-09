@@ -37,11 +37,53 @@ def prompt(name: str) -> str:
     return (PROMPTS / f'{name}.md').read_text()
 
 
+PAGE_MAX = 200_000  # characters of a fetched page kept for verification and the cache
+WEB_SEARCH_USD = 0.01  # per web search request ($10 per 1,000); web fetch bills tokens only
+
+
 def cost(model: str, usage) -> float:
     pin, pout, pcache = PRICES.get(model, (4.0, 20.0, 0.20))
     g = lambda k: getattr(usage, k, 0) or 0
+    searches = getattr(getattr(usage, 'server_tool_use', None), 'web_search_requests', 0) or 0
     return (g('input_tokens') * pin + g('output_tokens') * pout + g('cache_read_input_tokens') * pcache
-            + g('cache_creation_input_tokens') * pin * 1.25) / 1e6
+            + g('cache_creation_input_tokens') * pin * 1.25) / 1e6 + searches * WEB_SEARCH_USD
+
+
+def fetched_pages(content) -> dict[str, str]:
+    """url → text of every web_fetch result in a response (block shape recorded by the 2026-11-28 spike). A PDF arrives
+    base64 and is read with pypdf. Errors and unreadable documents are skipped, so a finding quoting them stays unverified."""
+    out = {}
+    for b in content or []:
+        if getattr(b, 'type', '') != 'web_fetch_tool_result':
+            continue
+        res = getattr(b, 'content', None)
+        src = getattr(getattr(res, 'content', None), 'source', None)
+        if getattr(res, 'type', '') != 'web_fetch_result' or not getattr(res, 'url', None):
+            continue
+        if getattr(src, 'type', '') == 'text':
+            out[res.url] = (src.data or '')[:PAGE_MAX]
+        elif getattr(src, 'type', '') == 'base64' and getattr(src, 'media_type', '') == 'application/pdf':
+            text = _pdf_text(src.data or '')
+            if text:
+                out[res.url] = text
+    return out
+
+
+def _pdf_text(b64: str) -> str:
+    import base64
+    import io
+    try:
+        from pypdf import PdfReader
+        parts, n = [], 0
+        for page in PdfReader(io.BytesIO(base64.b64decode(b64))).pages:
+            t = page.extract_text() or ''
+            parts.append(t)
+            n += len(t)
+            if n >= PAGE_MAX:
+                break
+        return '\n'.join(parts)[:PAGE_MAX]
+    except Exception:  # malformed or encrypted PDF: nothing to verify against
+        return ''
 
 
 _RESERVE = threading.Lock()  # check-and-reserve across a budget and its parents in one step
@@ -50,14 +92,16 @@ _RESERVE = threading.Lock()  # check-and-reserve across a budget and its parents
 @dataclass
 class Budget:
     """Spend caps for one run, or for one agent role inside a run (`parent` is then the run budget and is charged too)."""
-    max_calls: int = int(os.environ.get('WORLDSIM_LLM_MAX_CALLS', 80))  # voices take up to 60 (engine.VOICE_CALLS), agents up to 18
-    max_usd: float = float(os.environ.get('WORLDSIM_LLM_MAX_USD', 1.00))
+    max_calls: int = int(os.environ.get('WORLDSIM_LLM_MAX_CALLS', 100))  # voices up to 60 (engine.VOICE_CALLS), researcher up to 8, other agents up to 18
+    max_usd: float = float(os.environ.get('WORLDSIM_LLM_MAX_USD', 1.50))  # research takes up to $0.50 of it
     max_calls_per_step: int = 2
     calls: int = 0
     usd: float = 0.0
     cache_hits: int = 0
     refusals: int = 0
     errors: int = 0
+    searches: int = 0  # web searches and fetches Anthropic ran for this budget's calls
+    fetches: int = 0
     step_calls: dict[int, int] = field(default_factory=dict)
     parent: Budget | None = field(default=None, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -86,8 +130,11 @@ class Budget:
 
     def record(self, model: str, usage, step: int | None = None) -> None:
         c = cost(model, usage)
+        stu = getattr(usage, 'server_tool_use', None)
         with self._lock:
             self.usd += c
+            self.searches += getattr(stu, 'web_search_requests', 0) or 0
+            self.fetches += getattr(stu, 'web_fetch_requests', 0) or 0
         if self.parent:
             self.parent.record(model, usage)
 
@@ -134,40 +181,49 @@ def _create(model: str, kwargs: dict, budget: Budget | None):
 
 def agent(system: str, user: str, schema: dict, tools: list[dict] | None = None, *, model: str = MAIN_MODEL, effort: str = 'low',
           budget: Budget | None = None, step: int | None = None, max_turns: int = 4, max_tokens: int = 8000,
-          log_fn: Callable[[dict], None] | None = None) -> dict | None:
+          log_fn: Callable[[dict], None] | None = None, server_tools: list[dict] | None = None,
+          fetched: dict[str, str] | None = None) -> dict | None:
     """Tool-use loop that ends in a JSON-schema answer. `tools`: [{name, description, input_schema, fn}], read-only.
 
     Strict tools and output_config.format go in the same request; tool_choice stays auto (forcing a tool is a 400 on
     Opus/Sonnet 5.5) and the last allowed turn sends tool_choice none, so the model must answer. The assistant content is
     appended unchanged (append-only history) and all tool results of a turn go back in one user message.
+    `server_tools` (Anthropic-hosted web search / web fetch) go into `tools` unchanged and run on Anthropic's side; a
+    `pause_turn` resumes them. When `fetched` is given it receives url → text of every page fetched, from the cache too.
     Returns the parsed object, or None when disabled, over budget, refused, failed or out of turns."""
     if not enabled():
         return None
     defs = sorted(({'name': t['name'], 'description': t['description'], 'input_schema': t['input_schema'], 'strict': True}
                    for t in tools or []), key=lambda d: d['name'])
-    key = hashlib.sha256(json.dumps([model, system, user, schema, effort, defs], sort_keys=True).encode()).hexdigest()[:32]
+    server = list(server_tools or [])
+    key_parts = [model, system, user, schema, effort, defs] + ([server] if server else [])
+    key = hashlib.sha256(json.dumps(key_parts, sort_keys=True).encode()).hexdigest()[:32]
     fns = {t['name']: t['fn'] for t in tools or []}
+    wrapped = bool(fns or server)  # cache entry {'_out', '_tool_calls', '_fetched'} rather than the bare answer
     hit = _cache_get(key)
     # an answer with tools is cached with its tool calls, replayed on a hit (read-only, local) so the evidence the
-    # answer cites is seen again; an older cache entry without them is treated as a miss
-    if hit is not None and (not fns or (isinstance(hit, dict) and '_tool_calls' in hit)):
+    # answer cites is seen again, and with the pages it fetched; an older cache entry without them is treated as a miss
+    if hit is not None and (not wrapped or (isinstance(hit, dict) and '_tool_calls' in hit)):
         for name, args in (hit.get('_tool_calls', []) if fns else []):
             try:
                 fns[name](**args)
             except Exception:  # the live call reported its error to the model; nothing to restore
                 pass
+        if fetched is not None and wrapped:
+            fetched.update(hit.get('_fetched', {}))
         if budget:
             budget.cache_hits += 1
-        return hit['_out'] if fns else hit
+        return hit['_out'] if wrapped else hit
     calls: list[list] = []
+    pages: dict[str, str] = {}
     messages: list[dict] = [{'role': 'user', 'content': user}]
     for turn in range(max_turns):
         if budget and not budget.allow(step):
             return None
         kwargs = dict(model=model, max_tokens=max_tokens, system=system, messages=messages, cache_control={'type': 'ephemeral'},
                       output_config={'effort': effort, 'format': {'type': 'json_schema', 'schema': schema}})
-        if defs:
-            kwargs['tools'] = defs
+        if defs or server:
+            kwargs['tools'] = defs + server
             kwargs['tool_choice'] = {'type': 'none'} if turn == max_turns - 1 else {'type': 'auto'}
         resp = _create(model, kwargs, budget)
         if resp is None:
@@ -180,6 +236,10 @@ def agent(system: str, user: str, schema: dict, tools: list[dict] | None = None,
             if budget:
                 budget.refusals += 1
             return None
+        pages.update(fetched_pages(resp.content))
+        if resp.stop_reason == 'pause_turn':  # a long server-tool turn: send it back as is and let the model continue
+            messages.append({'role': 'assistant', 'content': resp.content})
+            continue
         uses = [b for b in resp.content if b.type == 'tool_use']
         if resp.stop_reason == 'tool_use' and uses:
             messages.append({'role': 'assistant', 'content': resp.content})
@@ -193,13 +253,15 @@ def agent(system: str, user: str, schema: dict, tools: list[dict] | None = None,
                     results.append({'type': 'tool_result', 'tool_use_id': b.id, 'content': f'{type(e).__name__}: {e}', 'is_error': True})
             messages.append({'role': 'user', 'content': results})
             continue
-        text = next((b.text for b in resp.content if b.type == 'text'), None)
+        text = next((b.text for b in reversed(resp.content) if b.type == 'text'), None)  # server tools: narration may precede the answer
         try:
             out = json.loads(text) if text else None
         except json.JSONDecodeError:
             out = None
+        if fetched is not None:
+            fetched.update(pages)
         if out is not None:
-            _cache_put(key, {'_out': out, '_tool_calls': calls} if fns else out)
+            _cache_put(key, {'_out': out, '_tool_calls': calls, **({'_fetched': pages} if server else {})} if wrapped else out)
         return out
     return None
 

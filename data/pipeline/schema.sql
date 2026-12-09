@@ -81,6 +81,18 @@ CREATE TABLE admin1 (
   confidence VARCHAR NOT NULL CHECK (confidence IN ('high', 'medium', 'low'))
 );
 
+-- Population of the Wikidata item carrying each admin-1 unit's ISO 3166-2 code; missing values say why.
+CREATE TABLE admin1_population (
+  iso_3166_2     VARCHAR PRIMARY KEY CHECK (regexp_full_match(iso_3166_2, '[A-Z]{2}-[A-Z0-9]{1,3}')),
+  qid            VARCHAR CHECK (qid IS NULL OR regexp_full_match(qid, 'Q[0-9]+')),
+  population     DOUBLE CHECK (population IS NULL OR population >= 0),
+  year           INTEGER CHECK (year IS NULL OR year BETWEEN 1800 AND 2100),
+  missing_reason VARCHAR,
+  source VARCHAR NOT NULL, as_of DATE NOT NULL, license VARCHAR NOT NULL, retrieved TIMESTAMP NOT NULL,
+  confidence VARCHAR NOT NULL CHECK (confidence IN ('high', 'medium', 'low')),
+  CHECK (population IS NOT NULL OR missing_reason IS NOT NULL)
+);
+
 CREATE TABLE city_populations (
   city_code  BIGINT PRIMARY KEY,  -- UN WUP City_Code
   iso3       VARCHAR NOT NULL CHECK (regexp_full_match(iso3, '[A-Z]{3}')),
@@ -155,4 +167,27 @@ CREATE TABLE company_financials (
   confidence VARCHAR NOT NULL CHECK (confidence IN ('high', 'medium', 'low')),
   PRIMARY KEY (company_id, metric),
   CHECK ((value IS NULL) <> (missing_reason IS NULL))
+);
+
+-- Current events from live feeds (GDACS, ReliefWeb, WHO DON, USGS). One row per (event, affected country) where the
+-- source names countries; iso3 is NULL where it does not. as_of is the event's last update (or start) date.
+CREATE TABLE events_now (
+  id          VARCHAR NOT NULL,  -- '<source_id>:<source event id>'
+  source_id   VARCHAR NOT NULL CHECK (source_id IN ('gdacs', 'reliefweb', 'who_don', 'usgs')),
+  title       VARCHAR NOT NULL,
+  event_type  VARCHAR NOT NULL CHECK (regexp_full_match(event_type, '[a-z_]+')),
+  iso3        VARCHAR CHECK (iso3 IS NULL OR regexp_full_match(iso3, '[A-Z]{3}')),
+  lat         DOUBLE CHECK (lat IS NULL OR lat BETWEEN -90 AND 90),
+  lon         DOUBLE CHECK (lon IS NULL OR lon BETWEEN -180 AND 180),
+  started_at  TIMESTAMP NOT NULL,
+  updated_at  TIMESTAMP,
+  alert_level VARCHAR CHECK (alert_level IS NULL OR alert_level IN ('green', 'yellow', 'orange', 'red')),
+  severity    VARCHAR,
+  magnitude   DOUBLE CHECK (magnitude IS NULL OR magnitude BETWEEN -2 AND 10),
+  url         VARCHAR,
+  source VARCHAR NOT NULL, as_of DATE NOT NULL, license VARCHAR NOT NULL, retrieved TIMESTAMP NOT NULL,
+  confidence VARCHAR NOT NULL CHECK (confidence IN ('high', 'medium', 'low')),
+  CHECK (starts_with(id, source_id || ':')),
+  CHECK ((lat IS NULL) = (lon IS NULL)),
+  UNIQUE (id, iso3)
 );

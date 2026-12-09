@@ -15,8 +15,8 @@ SOURCE_TIERS: dict[str, Tier] = {
     'latent_days': 'government', 'infectious_days': 'government', 'income_proxy': 'government', 'city_pop_un': 'government',
     'bass_p': 'peer_reviewed', 'bass_q': 'peer_reviewed', 'r0': 'peer_reviewed', 'rupture_factor': 'peer_reviewed',
     'passthrough': 'peer_reviewed', 'elasticity': 'peer_reviewed', 'intensity_offset': 'peer_reviewed',
-    'theta_rich': 'fit', 'beta': 'fit',
-    'severity': 'partial', 'vaccine_day': 'partial', 'theta_drop': 'partial', 'export_share': 'partial',
+    'pager_shift': 'fit',
+    'severity': 'partial', 'vaccine_day': 'partial', 'export_share': 'partial',
 }
 PersonaStatus = Literal['unaware', 'aware', 'reacting', 'affected', 'recovered', 'adopted', 'opposed']
 STATUS_CODES: list[str] = ['unaware', 'aware', 'reacting', 'affected', 'recovered', 'adopted', 'opposed']
@@ -51,6 +51,30 @@ class Assumption(BaseModel):
         if self.tier is None:  # an agent's or the mock's value is never the source's value
             self.tier = 'user' if self.origin == 'user' else 'guess' if self.origin in ('llm', 'mock') else SOURCE_TIERS.get(self.id, 'guess')
         return self
+
+
+class AppliesTo(BaseModel):
+    iso3: list[str] = Field(default_factory=list)
+    prior_keys: list[str] = Field(default_factory=list)
+    topic: str = ''
+
+
+class Finding(BaseModel):
+    """One researched fact. The model proposes it; code grades the publisher and checks the excerpt is on the fetched
+    page and carries its value, and the claim's other numbers are on that page (research.py). Only a verified finding can be official or peer-reviewed."""
+    id: str
+    claim: str
+    value: float | None = None
+    unit: str = ''
+    as_of: str | None = None
+    url: str
+    publisher: str
+    excerpt: str
+    retrieved: str
+    tier: Literal['government', 'peer_reviewed', 'other']
+    verified: bool
+    applies_to: AppliesTo = Field(default_factory=AppliesTo)
+    method: Literal['feed', 'web'] = 'web'
 
 
 class Place(BaseModel):
@@ -157,6 +181,15 @@ class CrowdStance(BaseModel):
     evidence: list[str] = Field(default_factory=list)
 
 
+class Scope(BaseModel):
+    """Where a run is contained: its countries and, for a state or province, its one admin-1 unit. Personas exist only
+    there and nothing outside is simulated (trade keeps the two named parties; see engine.scope_countries)."""
+    kind: Literal['country', 'region', 'admin1']
+    label: str
+    iso3: list[str]
+    admin1_id: str | None = None  # Natural Earth admin-1 id (ISO 3166-2 codes are not unique there)
+
+
 class ScenarioSpec(BaseModel):
     title: str
     prompt: str
@@ -180,6 +213,7 @@ class ScenarioSpec(BaseModel):
     scale: ScaleHypothesis | None = None
     policies: list[Policy] = Field(default_factory=list)
     behavior: list[CrowdStance] = Field(default_factory=list)
+    scope: Scope | None = None
 
     model_config = {'populate_by_name': True}
 
