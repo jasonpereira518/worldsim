@@ -74,7 +74,7 @@ def test_earthquake_gradient_and_retrofit():
     assert (st[city == 'Istanbul'] == STATUS['affected']).all()
     assert (st[city == 'Tokyo'] < STATUS['reacting']).all()
     base = key_final(r)
-    assert key_final(r, theta_rich=15.4) < base  # retrofit lowers deaths
+    assert key_final(r, theta_shift=1.0) < base  # retrofit (stock better than its record) lowers deaths
     assert key_final(r, magnitude=7.0) < base
 
 

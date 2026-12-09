@@ -198,6 +198,15 @@ export default function MapView() {
     if (map && zoomRequest) map.flyTo({ center: zoomRequest.center, zoom: zoomRequest.zoom, duration: 900 });
   }, [map, zoomRequest]);
 
+  // a scoped run frames its place once its people arrive (institutions such as a national government may sit outside it)
+  const scoped = useStore((s) => !!s.spec?.scope);
+  useEffect(() => {
+    const people = personas.filter((p) => p.kind === 'people');
+    if (!map || !scoped || !people.length) return;
+    const lon = people.map((p) => p.location.lon), lat = people.map((p) => p.location.lat);
+    map.fitBounds([[Math.min(...lon), Math.min(...lat)], [Math.max(...lon), Math.max(...lat)]], { padding: 64, maxZoom: 7, duration: 800 });
+  }, [map, scoped, personas]);
+
   return (
     <div className="absolute inset-0">
       <div ref={container} className="h-full w-full" role="region" aria-label="World map" />

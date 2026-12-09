@@ -55,6 +55,43 @@ function WhoDecided({ d }: { d: NonNullable<Report['decisions']> }) {
   );
 }
 
+/** The scoped place: what was simulated, its population basis, and the cited research with the roles that used it. */
+function Place({ p }: { p: NonNullable<Report['place']> }) {
+  const res = p.research;
+  return (
+    <section>
+      <h2 className="mt-10 mb-3 break-after-avoid border-b border-line pb-1 text-[15px] font-medium">Place and research</h2>
+      <p>
+        <span className="font-medium">{p.scope.label}</span>.{' '}
+        {p.contained ? 'Only this place is simulated; nothing enters from or leaves for the rest of the world.'
+          : 'The trade model runs on the world (tariffs divert trade worldwide); the map, voices and rankings show only this place.'}{' '}
+        People represented: <span className="num">{fmtNum(p.people)}</span>. <span className="text-muted">Population basis: {p.basis}.</span>
+      </p>
+      {!res && <p className="mt-1 text-muted">No research for this run (the AI agents were off).</p>}
+      {res && !res.findings.length && <p className="mt-1 text-muted">Research found no cited findings{res.note ? `: ${res.note}` : '.'}</p>}
+      {res && res.findings.length > 0 && (
+        <>
+          <p className="mt-2 text-[11px] text-muted">
+            <span className="num">{res.findings.length}</span> cited findings from <span className="num">{res.searches ?? 0}</span> web searches ({res.model}, <span className="num">{res.retrieved}</span>).
+            The agents could cite them when placing values inside the model&apos;s ranges; those values stay marked AI · unverified.
+          </p>
+          <ul className="mt-2 space-y-1.5">
+            {res.findings.map((f) => (
+              <li key={f.id}>
+                <span className="num mr-1 text-[10px] text-muted">{f.id}</span>{f.claim}{' '}
+                {f.sources.filter((s) => /^https?:\/\//i.test(s.url)).map((s) => (
+                  <a key={s.url} className="text-[11px] text-muted underline" href={s.url} target="_blank" rel="noopener noreferrer nofollow" title={`"${s.quote}"`}>{s.title || s.url}</a>
+                ))}
+                {f.used_by.length > 0 && <span className="ml-1 text-[10px] text-muted">used by {f.used_by.join(', ')}</span>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
 const H = ({ n, children }: { n: number; children: React.ReactNode }) => (
   <h2 className="mt-10 mb-3 break-after-avoid border-b border-line pb-1 text-[15px] font-medium"><span className="num mr-2 text-muted">{n}.</span>{children}</h2>
 );
@@ -158,6 +195,8 @@ export default function ReportView({ runId }: { runId: string }) {
       <H n={1}>Headline</H>
       <p className="text-[15px] leading-snug">{r.headline}</p>
       <div className="mt-3"><BandChart bands={r.series.band} total={r.series.band.length - 1} height={60} unit={r.series.unit} playhead={r.series.band.length - 1} /></div>
+
+      {r.place && <Place p={r.place} />}
 
       <H n={2}>Scale and plausibility</H>
       {r.scale ? <ScaleCard scale={r.scale} full /> : <p className="text-muted">Not assessed for this run.</p>}

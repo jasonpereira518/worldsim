@@ -111,4 +111,4 @@ def run_admin1(fetch, ctx: dict) -> dict:
         for f in gj['features'] for a in [f['properties']]
         if a['adm0_a3'] in adm0 and f['geometry'] and (a['name_en'] or a['name'])
     ]
-    return {'tables': {'admin1': rows}, 'as_of': AS_OF}
+    return {'tables': {'admin1': rows}, 'as_of': AS_OF, 'ctx': {'admin1_codes': [r['iso_3166_2'] for r in rows]}}

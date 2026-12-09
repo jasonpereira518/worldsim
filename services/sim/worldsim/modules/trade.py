@@ -75,6 +75,7 @@ class Trade(Module):
     mechanisms = ['price pass-through', 'import demand response', 'trade diversion', 'retaliation', 'tariff revenue']
     explain_keys = [('gdp_usd', 'GDP $'), ('gdp_per_capita_usd', 'GDP per capita $'), ('inflation_pct', 'inflation %')]
     confidence = 'low'
+    contained = False  # tariffs act between the named countries and divert trade worldwide: a scope only limits what is shown
     calibration_note = 'Baseline flows are a gravity model, not customs data; product shares are analyst priors. Treat magnitudes as order-of-magnitude.'
     policy_menu = {
         'retaliation': {'kind': 'retaliation', 'label': 'retaliatory tariffs on the importer', 'metric': 'lost_imports_busd',

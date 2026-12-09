@@ -1,6 +1,6 @@
 // Owns the connection to the sim service: create runs and branches, consume the SSE stream, send follow-ups.
 import { useStore, type LiveFeed } from './store';
-import { basisLabel, type ChatAction, type DataCatalogEntry, type RunListItem, type ScenarioSpec, type ServerEvent } from './sim/types';
+import { basisLabel, type ChatAction, type DataCatalogEntry, type RunListItem, type ScenarioSpec, type ScopeOption, type ServerEvent } from './sim/types';
 
 let es: EventSource | null = null;
 const EVENT_TYPES: ServerEvent['type'][] = ['personas', 'meta', 'agent', 'spec', 'scale', 'frame', 'progress', 'summary', 'report', 'done', 'error'];
@@ -23,18 +23,20 @@ export function stopRun() {
   if (s.runStatus === 'streaming') s.setRunStatus('done');
 }
 
-export async function submitPrompt(raw: string) {
+/** `scope` overrides the "Where" picker (Restart repeats the scenario's own scope); '' is the whole world. */
+export async function submitPrompt(raw: string, scope?: string) {
   const prompt = raw.trim();
   const s = useStore.getState();
   if (!prompt || s.readOnly) return;
+  const where = (scope ?? s.scope).trim() || undefined;
   s.addMessage({ role: 'user', kind: 'text', text: prompt });
   if (prompt.startsWith('/')) return slash(prompt);
-  if (s.runStatus === 'awaiting_answer' && s.pendingPrompt) return createRun({ prompt: s.pendingPrompt, answers: { origin: prompt } });
+  if (s.runStatus === 'awaiting_answer' && s.pendingPrompt) return createRun({ prompt: s.pendingPrompt, answers: { origin: prompt }, scope: where });
   if (s.runId && FOLLOW_UP.test(prompt)) return followUp(s.runId, prompt);
-  return createRun({ prompt });
+  return createRun({ prompt, scope: where });
 }
 
-interface CreateBody { prompt: string; answers?: { origin: string }; assumptions?: Record<string, number>; parent_run_id?: string; label?: string; seed?: number }
+interface CreateBody { prompt: string; answers?: { origin: string }; assumptions?: Record<string, number>; parent_run_id?: string; label?: string; seed?: number; scope?: string }
 
 export async function createRun(body: CreateBody) {
   const s = useStore.getState();
@@ -45,10 +47,12 @@ export async function createRun(body: CreateBody) {
   if (!res.ok) {
     s.setRunStatus('error');
     const err = await res.json().catch(() => ({}));
+    if (res.status === 400 && body.scope && err.error) return say(err.error); // a place the service cannot simulate, with what to pick instead
     return say(res.status === 422 ? 'That prompt could not be read. Describe the event in one sentence.' : `Could not start the run (${res.status}). ${err.error ?? ''}`);
   }
   const { run_id, spec, parent_run_id } = (await res.json()) as { run_id: string; spec: ScenarioSpec; parent_run_id?: string | null };
   s.addMessage({ role: 'assistant', kind: 'spec', spec, runId: run_id });
+  if (body.scope && spec.engine === 'mock-m0') say(`The simulation service is not running, so the mock engine simulates the whole world; "${body.scope}" was not applied.`);
   if (spec.clarifying_question) {
     s.setPendingPrompt(body.prompt);
     s.setRunStatus('awaiting_answer');
@@ -112,6 +116,12 @@ async function followUp(runId: string, message: string) {
 export async function refreshHistory() {
   const res = await fetch('/api/runs').catch(() => null);
   if (res?.ok) useStore.getState().setHistory((await res.json()) as RunListItem[]);
+}
+
+/** Options of the "Where" picker; empty when the simulation service is not running (the mock engine has no scopes). */
+export async function loadScopes(): Promise<ScopeOption[]> {
+  const res = await fetch('/api/scopes').catch(() => null);
+  return res?.ok ? ((await res.json()) as ScopeOption[]) : [];
 }
 
 export async function loadLive() {
