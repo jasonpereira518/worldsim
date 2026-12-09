@@ -2,6 +2,7 @@ import json
 
 from fastapi.testclient import TestClient
 
+from sse import lines
 from worldsim.api import app
 
 c = TestClient(app)
@@ -11,7 +12,7 @@ def events(run_id):
     out = []
     with c.stream('GET', f'/runs/{run_id}/stream') as s:
         kind = None
-        for line in s.iter_lines():
+        for line in lines(s):
             if line.startswith('event: '):
                 kind = line[7:]
             elif line.startswith('data: '):

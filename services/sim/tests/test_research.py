@@ -7,6 +7,7 @@ from types import SimpleNamespace as NS
 import pytest
 from fastapi.testclient import TestClient
 
+from sse import lines
 from worldsim import agents, api, llm
 from worldsim.engine import make_config, prepare
 from worldsim.geo import resolve_scope
@@ -150,7 +151,7 @@ def test_scoped_stream_researches_first_and_replays_without_calls(fake, monkeypa
     def events():
         out, kind = [], None
         with c.stream('GET', f'/runs/{rid}/stream') as s:
-            for line in s.iter_lines():
+            for line in lines(s):
                 if line.startswith('event: '):
                     kind = line[7:]
                 elif line.startswith('data: '):

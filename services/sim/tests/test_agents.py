@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from sse import lines
 from worldsim import agents, llm
 from worldsim.engine import execute, make_config, prepare
 from worldsim.parse import parse_prompt
@@ -167,7 +168,7 @@ def test_stream_sends_scale_and_replays_without_calls(llm_on, monkeypatch):
         out = []
         with c.stream('GET', f'/runs/{rid}/stream') as s:
             kind = None
-            for line in s.iter_lines():
+            for line in lines(s):
                 if line.startswith('event: '):
                     kind = line[7:]
                 elif line.startswith('data: ') and kind == 'scale':
@@ -179,8 +180,8 @@ def test_stream_sends_scale_and_replays_without_calls(llm_on, monkeypatch):
     assert first[-1]['hypothesis']['reach_expected'] == 'regional'
     saved = c.get(f'/runs/{rid}').json()['spec']
     assert saved['scale']['reach_expected'] == 'regional'
-    lines = api.audit_path(rid).read_text().splitlines()
-    roles_logged = [json.loads(l)['role'] for l in lines]  # setup roles finish in either order
+    audit_lines = api.audit_path(rid).read_text().splitlines()
+    roles_logged = [json.loads(l)['role'] for l in audit_lines]  # setup roles finish in either order
     assert roles_logged[0] == 'intake' and sorted(roles_logged[1:3]) == ['actors', 'calibrator'] and roles_logged[3] == 'scale'
     roles = dict(fake.by_role)
     api.CACHE.clear()  # force a fresh prepare from the saved config
@@ -238,7 +239,7 @@ def test_setup_step_streams_and_replays(llm_on, monkeypatch):
         out = []
         with c.stream('GET', f'/runs/{rid}/stream') as s:
             kind = None
-            for line in s.iter_lines():
+            for line in lines(s):
                 if line.startswith('event: '):
                     kind = line[7:]
                 elif line.startswith('data: ') and kind in ('agent', 'spec', 'frame'):
@@ -325,7 +326,7 @@ def test_stream_replans_once(llm_on, monkeypatch):
 
     def roles():
         with c.stream('GET', f'/runs/{rid}/stream') as s:
-            return [json.loads(l[6:])['agent'] for l in s.iter_lines() if l.startswith('data: {"type":"agent"')]
+            return [json.loads(l[6:])['agent'] for l in lines(s) if l.startswith('data: {"type":"agent"')]
     first = roles()
     assert [a['status'] for a in first if a['role'] == 'replan'] == ['running', 'done']
     saved = json.loads((api.RUNS_DIR / f'{rid}.json').read_text())
@@ -349,7 +350,7 @@ def test_reporter_and_critic_stored_for_replay(llm_on, monkeypatch):
     c = TestClient(api.app)
     rid = c.post('/runs', json={'prompt': 'A magnitude 8.1 quake hits Istanbul'}).json()['run_id']
     with c.stream('GET', f'/runs/{rid}/stream') as s:
-        report = next(json.loads(l[6:])['report'] for l in s.iter_lines() if l.startswith('data: {"type":"report"'))
+        report = next(json.loads(l[6:])['report'] for l in lines(s) if l.startswith('data: {"type":"report"'))
     assert report['headline_generator'] == 'template'                       # invented number: the template headline stands
     assert report['scale']['narrative'] == 'The quake stays within one region.'
     assert [f['text'] for f in report['confidence']['flags'] if f['generator'] == 'llm'] == ['Aftershocks are not modeled.']
