@@ -95,7 +95,7 @@ SCHEMA = {
         'type': 'object', 'additionalProperties': False, 'required': ['id', 'text', 'decision', 'emotion'],
         'properties': {'id': {'type': 'string'}, 'text': {'type': 'string'}, 'decision': {'type': 'string'}, 'emotion': {'type': 'string'}}}}},
 }
-NUM = re.compile(r'\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?')
+NUM = re.compile(r'(?<![A-Za-z])(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)')  # not digits inside a name (H5N1, PM2)
 NUMBER_WORDS = re.compile(r'\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|'
                           r'ninety|hundreds?|thousands?|dozens?|millions|billions|half|third|quarter|twice|triple|double)\b', re.I)
 
@@ -104,9 +104,13 @@ def _num(n: str) -> str:
     return repr(float(n.replace(',', '')))  # '1,200' == '1200' and '1.50' == '1.5'
 
 
+SPACED = re.compile(r'(?<![\d.,])\d{1,3}(?:[   ]\d{3})+(?![\d.,]?\d)')  # '1 000', '12 500': WHO and SI style
+
+
 def numbers_ok(text: str, allowed: str) -> bool:
-    """True when every number in `text` also appears in `allowed`, as digits or words ('twelve', 'thousands', 'half')."""
-    have = {_num(n) for n in NUM.findall(allowed)}
+    """True when every number in `text` also appears in `allowed`, as digits or words ('twelve', 'thousands', 'half').
+    A space-grouped number in `allowed` ('1 000') counts both as itself and as its parts."""
+    have = {_num(n) for n in NUM.findall(allowed)} | {_num(re.sub(r'\D', '', n)) for n in SPACED.findall(allowed)}
     words = {w.lower() for w in NUMBER_WORDS.findall(allowed)}
     return all(_num(n) in have for n in NUM.findall(text)) and all(w.lower() in words for w in NUMBER_WORDS.findall(text))
 

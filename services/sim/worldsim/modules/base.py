@@ -33,11 +33,12 @@ class Prior:
     origin: str = 'model'
     confidence: str = 'low'
     source: str | None = None
+    tier: str | None = None  # set only when an agent placed the exact value of a verified official or peer-reviewed finding
 
     def assumption(self, overridden: bool = False) -> Assumption:
         return Assumption(id=self.key, text=self.text, value=round(self.value, 6), unit=self.unit,
                           origin='user' if overridden else self.origin, confidence='high' if overridden else self.confidence,
-                          source=self.source, editable=True, low=self.low, high=self.high)
+                          source=self.source, editable=True, low=self.low, high=self.high, tier=None if overridden else self.tier)
 
     def sample(self, rng: np.random.Generator) -> float:
         lo, hi = min(self.low, self.value), max(self.high, self.value)

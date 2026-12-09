@@ -64,6 +64,29 @@ export interface Provenance {
   license: string;
 }
 
+export interface AppliesTo {
+  iso3?: string[];
+  prior_keys?: string[];
+  topic?: string;
+}
+
+/** A researched fact. Graded by code: official or peer-reviewed only when `verified` (its excerpt is on a fetched page). */
+export interface Finding {
+  id: string;
+  claim: string;
+  value?: number | null;
+  unit?: string;
+  as_of?: string | null;
+  url: string;
+  publisher: string;
+  excerpt: string;
+  retrieved: string;
+  tier: 'government' | 'peer_reviewed' | 'other';
+  verified: boolean;
+  applies_to?: AppliesTo;
+  method?: 'feed' | 'web';
+}
+
 export interface Assumption {
   id: string;
   text: string;
@@ -451,6 +474,7 @@ export interface Report {
   series: { key: string; unit: string; dates: string[]; band: (number[] | null)[] };
   scale?: ScaleReport | null;
   decisions?: Decisions | null;
+  research?: Finding[];
 }
 
 /** Who decided what: actor policies, how often each fired across the ensemble, and the re-plan round's effect. */

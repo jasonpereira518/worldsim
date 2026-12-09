@@ -282,6 +282,18 @@ Deviations from the plan, with the reason:
 
 Not built: per-persona LLM agents, per-step LLM decisions inside a run, an LLM orchestrator, fine-tuning. Actors do not yet replace the hard-coded institution personas, and disaster, trade and generic have no crowd dimensions.
 
+### M7 (in progress): research engine, Phase 1
+
+Design: `docs/superpowers/specs/2026-11-28-research-engine-design.md`. Plan: `docs/superpowers/plans/2026-11-28-research-engine-phase1.md`.
+
+**Researcher** (`agents.researcher`, prompt `agent_researcher.md`, Sonnet 5.5, medium) runs first in setup, alone, for at most `WORLDSIM_RESEARCH_CAP_S` (90 s) and $0.50, with Anthropic's `web_search_20260209` and `web_fetch_20260209` server tools beside the read-only evidence tools. `llm.agent` passes server tools through unchanged, resumes `pause_turn`, collects the text of every fetched page, bills searches at $0.01 each, and caches the pages with the answer, so a cache hit makes no web call.
+
+**Findings** (`models.Finding`, `worldsim/research.py`). The model proposes a claim, value, URL and verbatim excerpt; code decides the rest. `verify` requires the excerpt on a page the researcher fetched (case and whitespace aside) with the value in the excerpt, and every other number of the claim (a date, the event's magnitude) somewhere on that page (`voices.numbers_ok`; ruled 2026-11-29 after the live check, when the excerpt-only rule verified 4 of 10). A space-grouped number ("1 000") reads as 1000, and digits inside a name (H5N1) are not numbers. Fetched PDFs are read with pypdf. `grade` maps the publisher's domain through `library/sources.json` to government, peer-reviewed or other; preprint hosts and republishers (ReliefWeb) are always other, and a finding is official or peer-reviewed only when verified. The dossier (at most 20) is stored in the run file as `agents.dossier`; replays and branches never research again.
+
+**Use.** Every later role (calibrator, actors, re-plan, crowds, scale assessor, critic) gets the dossier as citable evidence. Unverified findings stay citable but add no numbers to the allowed-numbers text, and appear in role messages by topic only, so a number the researcher made up cannot reach prose. A calibrator value that exactly equals a cited verified official or peer-reviewed finding keeps that finding's tier (`Prior.tier`); every other agent value stays unverified. The report gains section 13, Research; the data drawer lists the findings. The run budget is $1.50 (`WORLDSIM_LLM_MAX_USD`), 100 calls.
+
+Not yet: simulated today from the snapshot, the world-now brief and daily job (Phase 2), the reviewed parameter and event library (Phase 3).
+
 ## 10. Open decisions
 
 None blocking. Revisit at M1: hosting (Vercel for web and light API; the sim service on a container host), graph store (Postgres CTEs vs Neo4j), LLM provider via a gateway.

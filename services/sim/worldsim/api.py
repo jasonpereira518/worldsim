@@ -31,6 +31,8 @@ FRAME_DELAY = float(os.environ.get('WORLDSIM_FRAME_DELAY', 0.02))
 POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix='agents')  # agent calls that run beside the stream
 AGENT_WAIT_S = float(os.environ.get('WORLDSIM_AGENT_WAIT_S', 90))   # how long finish() waits for the scale assessor
 SETUP_CAP_S = float(os.environ.get('WORLDSIM_SETUP_CAP_S', 45))     # setup roles get this long before the ensemble starts
+RESEARCH_POLL_S = 2.0  # progress events while the researcher works, so proxies keep the stream open
+RESEARCH_CAP_S = float(os.environ.get('WORLDSIM_RESEARCH_CAP_S', 90))  # the researcher runs first, alone, for at most this long
 REPLAN_N = int(os.environ.get('WORLDSIM_REPLAN_ENSEMBLE', 8))       # members in the actors' first look
 
 
@@ -120,7 +122,8 @@ def create(body: CreateRun) -> RunConfig:
     run_id = f'run_{int(time.time() * 1000):x}_{seed % 46656:x}'
     cfg = make_config(spec, seed, run_id, w.snapshot_id, body.parent_run_id, body.branch_at, label)
     # a branch inherits its parent's agent decisions through the copied spec, so it never re-runs setup
-    save_config(cfg, overrides, {'setup_done': True, 'inherited_from': body.parent_run_id, 'steps': []} if body.parent_run_id else {})
+    save_config(cfg, overrides, {'setup_done': True, 'inherited_from': body.parent_run_id, 'steps': [],
+                                 'dossier': load_agents(body.parent_run_id).get('dossier', [])} if body.parent_run_id else {})
     agents.write_audit(audit_path(run_id), audit)
     return cfg
 
@@ -135,13 +138,14 @@ def setup_events(run: Run):
         yield sse('agent', {'agent': st})
     if run.ensemble or state.get('setup_done') or not llm.enabled():
         return
+    research = yield from research_events(run)
     with LOCK:
         futs = run.futures.get('setup')
         if futs is None:
             futs = run.futures['setup'] = {r: POOL.submit(agents.run_setup, r, run, run.budget) for r in agents.setup_roles(run)}
     for r in futs:
         yield sse('agent', {'agent': AgentStep(role=r, model=agents.ROLES[r]['model'], status='running', summary=agents.RUNNING.get(r, 'Working')).model_dump()})
-    pending, steps, applies, t0 = dict(futs), [], [], time.monotonic()
+    pending, steps, applies, t0 = dict(futs), [research], [], time.monotonic()
     while pending:
         done, _ = wait(list(pending.values()), timeout=2, return_when=FIRST_COMPLETED)
         for r in [r for r, f in pending.items() if f in done]:
@@ -161,11 +165,36 @@ def setup_events(run: Run):
     for apply in applies:
         apply(spec)
     refresh_priors(run)  # agent values move priors; actor policies add their own
-    run.agent_state = {'setup_done': True, 'steps': steps}
+    run.agent_state = {'setup_done': True, 'steps': steps, 'dossier': run.agent_state.get('dossier', [])}
     save_config(run.config, run.overrides, run.agent_state)
     agents.write_audit(audit_path(run.config.run_id), run.audit)
     run.audit.clear()
     yield sse('spec', {'spec': spec.model_dump(by_alias=True)})
+
+
+def research_events(run: Run):
+    """The researcher, alone and first, so every other setup role can cite its dossier. Bounded by RESEARCH_CAP_S; a late,
+    failed or refused answer leaves an empty dossier and setup goes on as without it. Returns its step (a generator result)."""
+    from concurrent.futures import TimeoutError as Timeout
+    model = agents.ROLES['researcher']['model']
+    yield sse('agent', {'agent': AgentStep(role='researcher', model=model, status='running', summary=agents.RUNNING['researcher']).model_dump()})
+    with LOCK:
+        fut = run.futures.get('research') or run.futures.setdefault('research', POOL.submit(agents.run_setup, 'researcher', run, run.budget))
+    from concurrent.futures import wait
+    t0 = time.monotonic()
+    while not fut.done() and time.monotonic() - t0 < RESEARCH_CAP_S:
+        wait([fut], timeout=RESEARCH_POLL_S)
+        if not fut.done():
+            yield sse('progress', {'t': 0, 'total': run.ctx.steps, 'label': f'Researching the scenario on the web ({time.monotonic() - t0:.0f} s)'})
+    try:
+        step, apply = fut.result(timeout=0)
+    except Timeout:
+        step, apply = AgentStep(role='researcher', model=model, status='failed', summary=f'No answer within {RESEARCH_CAP_S:.0f} s; setup continues without research.'), None
+    run.agent_state['dossier'] = []
+    if apply:
+        apply(run.config.spec)
+    yield sse('agent', {'agent': step.model_dump()})
+    return step.model_dump()
 
 
 def replan_events(run: Run):

@@ -118,6 +118,7 @@ def apply_llm_assumptions(priors: list[Prior], spec: ScenarioSpec, overrides: di
             continue
         p.value, p.low, p.high = min(max(float(a.value), lo), hi), lo, hi
         p.origin, p.source = 'llm', a.source
+        p.tier = a.tier if a.tier in ('government', 'peer_reviewed') and p.value == a.value else None
 
 
 def persona_models(ctx: Context) -> list[Persona]:
