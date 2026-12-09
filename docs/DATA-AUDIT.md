@@ -120,8 +120,8 @@ LLM-set values (origin `llm`, the calibrator, actor and crowd agents) are bounde
 - **Peer-reviewed studies:** Kolbe et al. 2010 (Haiti), Dawood et al. 2012 (H1N1), Amiti et al. 2019 (tariffs).
 - **Company-reported figures filed with the SEC:** Apple for the iPhone, Tesla for the Model 3.
 
-Two are guesses:
-- **Vision Pro 2024:** an IDC estimate (an industry analyst), not company-reported.
+Two are guesses, labeled "unverified estimate" in their names and sources wherever they appear (magnitude ladder, comparison table, report):
+- **Vision Pro 2024:** an IDC estimate (an industry analyst), not company-reported. Kept because Apple never reported units and the scale eval's headset case needs an anchor.
 - **Suez blockage 2021:** a Lloyd's List estimate (a trade publication).
 
 ## Gaps, by impact on headline numbers
@@ -135,5 +135,5 @@ Two are guesses:
    - `multiplier`: OECD Trade in Value Added.
 6. **Travel:** UN Tourism international arrivals in place of the uncalibrated `travel_rate`.
 7. **Policy timing:** fit lockdown and border-closure thresholds and lags to the OxCGRT data rather than citing it.
-8. **Analogs:** drop or mark the IDC and Lloyd's List estimates.
+8. ~~**Analogs.**~~ Done 2026-12-09: the IDC and Lloyd's List estimates are labeled unverified; no official figure exists to replace either.
 9. **No verified source expected:** launch behavior (awareness, capacity, competitor moves), recovery time constants, crowd bands. Keep these as labeled scenario assumptions after step 1.
