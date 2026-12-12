@@ -33,11 +33,12 @@ class Prior:
     origin: str = 'model'
     confidence: str = 'low'
     source: str | None = None
+    tier: str | None = None  # when the value's basis depends on the data (e.g. centered on a dataset); else models.SOURCE_TIERS
 
     def assumption(self, overridden: bool = False) -> Assumption:
         return Assumption(id=self.key, text=self.text, value=round(self.value, 6), unit=self.unit,
                           origin='user' if overridden else self.origin, confidence='high' if overridden else self.confidence,
-                          source=self.source, editable=True, low=self.low, high=self.high)
+                          source=self.source, editable=True, low=self.low, high=self.high, tier=None if overridden else self.tier)
 
     def sample(self, rng: np.random.Generator) -> float:
         lo, hi = min(self.low, self.value), max(self.high, self.value)

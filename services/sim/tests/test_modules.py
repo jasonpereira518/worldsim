@@ -78,6 +78,15 @@ def test_earthquake_gradient_and_retrofit():
     assert key_final(r, magnitude=7.0) < base
 
 
+def test_trade_product_share_from_comtrade():
+    from types import SimpleNamespace
+    from worldsim.modules.trade import export_share
+    w = SimpleNamespace(product_exports={('CHN', 'total'): 3.4e12, ('CHN', 'electric_vehicles'): 3.4e10})
+    assert export_share(w, 'CHN', 'electric_vehicles') == pytest.approx(0.01)
+    assert export_share(w, 'CHN', 'solar_panels') is None and export_share(w, 'VNM', 'electric_vehicles') is None  # no data: prior
+    assert export_share(w, 'CHN', None) is None  # products without an HS mapping keep the prior
+
+
 def test_trade_parties_and_mechanics():
     r = build('trade')
     importers, exporter, product = resolve_parties(r.ctx)

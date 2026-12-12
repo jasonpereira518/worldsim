@@ -94,6 +94,7 @@ class World:
     catalog: list[dict]
     available: bool  # False when no snapshot exists: indicator-driven modules fall back to labeled priors
     path: Path | None = None
+    product_exports: dict[tuple[str, str], float] = field(default_factory=dict)  # (iso3, product id) → US$ exports, UN Comtrade
 
     def city_by_name(self) -> dict[str, City]:
         out: dict[str, City] = {}
@@ -223,7 +224,9 @@ def load_world(snapshot_dir: Path | None = None) -> World:
             companies[cid].financials[metric] = Value(float(value), int(period_end[:4]) if period_end else None, source, period_end, unit or '')
     catalog = [dict(zip(['id', 'name', 'source', 'as_of', 'license', 'confidence', 'fetch_status'], r)) for r in
                _q(con, path, 'catalog', 'SELECT id, name, source, CAST(as_of AS VARCHAR), license, confidence, fetch_status FROM {t}')]
-    return World(path.name, countries, cities, companies, catalog, available=True, path=path)
+    product_exports = {(iso3, product): float(v) for iso3, product, v in
+                       _q(con, path, 'product_exports', 'SELECT iso3, product, value_usd FROM {t}')}
+    return World(path.name, countries, cities, companies, catalog, available=True, path=path, product_exports=product_exports)
 
 
 @lru_cache(maxsize=1)

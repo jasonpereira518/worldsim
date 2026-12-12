@@ -1,8 +1,9 @@
 """Trade policy shock: tariff on a product from an exporter into an importer (or bloc).
 
-Bilateral baseline flows come from a gravity model on World Bank GDP and distance, scaled to a goods-export share
-of GDP (prior). Product share of the bilateral flow, pass-through, import elasticity, diversion and retaliation are
-priors. UN Comtrade bilateral flows by HS code replace the gravity baseline when that dataset is ingested.
+Bilateral baseline flows come from a gravity model on World Bank GDP and distance, scaled to each exporter's WDI
+merchandise exports. The product's share of the flow is the exporter's own product mix from UN Comtrade (exports to the
+world), applied to each partner; pass-through, import elasticity, diversion and retaliation are priors. Bilateral
+Comtrade flows would replace the gravity baseline and the mix approximation.
 """
 from __future__ import annotations
 
@@ -15,18 +16,26 @@ from .base import STATUS, TRAITS, Context, Module, Prior, Trajectory, fire_polic
 
 GRAVITY = 'Tinbergen (1962) gravity model; distance elasticity ~1 (Disdier & Head 2008 meta-analysis)'
 ELASTICITY = 'Import demand elasticities for manufactures typically -1.5 to -5 (Broda & Weinstein 2006; Imbs & Mejean 2015)'
-# product keyword → (label, share of exporter→importer goods trade, low, high, elasticity central, low, high)
+# product keyword → (label, share of exporter→importer goods trade, low, high, elasticity central, low, high, Comtrade product id);
+# the share is the fallback when the snapshot has no UN Comtrade exports for the exporter (data/pipeline/jobs/comtrade.py)
 PRODUCTS = [
-    (r'\bevs?\b|electric (car|vehicle)s?', 'electric vehicles', 0.02, 0.012, 0.03, -3.0, -5.0, -1.5),
-    (r'\bsteel|alumin(i)?um', 'steel and aluminum', 0.015, 0.008, 0.025, -2.0, -4.0, -1.0),
-    (r'\bsolar|photovoltaic|panels?', 'solar panels', 0.01, 0.005, 0.02, -3.0, -5.0, -1.5),
-    (r'\bchips?\b|semiconductor', 'semiconductors', 0.04, 0.02, 0.06, -1.5, -3.0, -0.8),
-    (r'\bcars?\b|\bauto(mobile)?s?\b|vehicles?', 'motor vehicles', 0.05, 0.03, 0.08, -2.5, -4.0, -1.2),
-    (r'\bphones?\b|smartphones?|electronics', 'electronics', 0.08, 0.05, 0.12, -1.5, -3.0, -0.8),
-    (r'\bsoy(beans?)?\b|wheat|corn|grain|food|agricultur', 'agricultural goods', 0.03, 0.015, 0.05, -2.0, -4.0, -1.0),
-    (r'\ball (imports|goods)|everything', 'all goods', 1.0, 1.0, 1.0, -1.5, -2.5, -0.8),
+    (r'\bevs?\b|electric (car|vehicle)s?', 'electric vehicles', 0.02, 0.012, 0.03, -3.0, -5.0, -1.5, 'electric_vehicles'),
+    (r'\bsteel|alumin(i)?um', 'steel and aluminum', 0.015, 0.008, 0.025, -2.0, -4.0, -1.0, 'steel_aluminum'),
+    (r'\bsolar|photovoltaic|panels?', 'solar panels', 0.01, 0.005, 0.02, -3.0, -5.0, -1.5, 'solar_panels'),
+    (r'\bchips?\b|semiconductor', 'semiconductors', 0.04, 0.02, 0.06, -1.5, -3.0, -0.8, 'semiconductors'),
+    (r'\bcars?\b|\bauto(mobile)?s?\b|vehicles?', 'motor vehicles', 0.05, 0.03, 0.08, -2.5, -4.0, -1.2, 'motor_vehicles'),
+    (r'\bphones?\b|smartphones?|electronics', 'electronics', 0.08, 0.05, 0.12, -1.5, -3.0, -0.8, 'electronics'),
+    (r'\bsoy(beans?)?\b|wheat|corn|grain|food|agricultur', 'agricultural goods', 0.03, 0.015, 0.05, -2.0, -4.0, -1.0, 'agriculture'),
+    (r'\ball (imports|goods)|everything', 'all goods', 1.0, 1.0, 1.0, -1.5, -2.5, -0.8, None),
 ]
-GENERIC_PRODUCT = ('targeted goods', 0.02, 0.01, 0.04, -2.0, -4.0, -1.0)
+GENERIC_PRODUCT = ('targeted goods', 0.02, 0.01, 0.04, -2.0, -4.0, -1.0, None)
+
+
+def export_share(world, iso3: str, product: str | None) -> float | None:
+    """Share of a country's goods exports that the product makes up (UN Comtrade, exports to the world), or None."""
+    ex = getattr(world, 'product_exports', {})
+    total, value = ex.get((iso3, 'total')), ex.get((iso3, product)) if product else None
+    return value / total if total and value is not None else None
 
 
 def resolve_parties(ctx: Context) -> tuple[list[int], int | None, tuple]:
@@ -75,7 +84,8 @@ class Trade(Module):
     mechanisms = ['price pass-through', 'import demand response', 'trade diversion', 'retaliation', 'tariff revenue']
     explain_keys = [('gdp_usd', 'GDP $'), ('gdp_per_capita_usd', 'GDP per capita $'), ('inflation_pct', 'inflation %')]
     confidence = 'low'
-    calibration_note = 'Baseline flows are a gravity model, not customs data; product shares are analyst priors. Treat magnitudes as order-of-magnitude.'
+    calibration_note = ('Baseline flows are a gravity model scaled to reported exports, not bilateral customs data; the product share is the '
+                        "exporter's UN Comtrade mix to the world. Treat magnitudes as order-of-magnitude.")
     policy_menu = {
         'retaliation': {'kind': 'retaliation', 'label': 'retaliatory tariffs on the importer', 'metric': 'lost_imports_busd',
                         'metric_label': 'cumulative lost exports to the importer', 'level': 'global', 'threshold': (1.0, 0.1, 20.0, 'USD billion'),
@@ -84,13 +94,17 @@ class Trade(Module):
 
     def priors(self, ctx: Context) -> list[Prior]:
         rate = next((a.value for a in ctx.spec.assumptions if a.id == 'tariff_pct'), None)
-        label, share, slo, shi, el, elo, ehi = resolve_parties(ctx)[2]
+        _, exporter, (label, share, slo, shi, el, elo, ehi, pid) = resolve_parties(ctx)
+        src, tier = 'analyst prior; no UN Comtrade exports for this exporter and product', None
+        s = export_share(ctx.world, ctx.iso3[exporter], pid) if exporter is not None else None
+        if s is not None:  # the exporter's own product mix (to the world) stands in for the mix to this partner: half to double it
+            share, slo, shi, tier = s, s / 2, min(s * 2, 1.0), 'partial'
+            src = f'UN Comtrade 2023: {s * 100:.2g}% of {ctx.c_name[exporter]} goods exports; range half to double for the mix to this partner'
         return [
             Prior('tariff_pct', 'Tariff rate' if rate else 'Tariff rate (not stated; prior)', float(rate or 25), float(rate or 10), float(rate or 50), '%',
                   'user' if rate else 'model', 'high' if rate else 'low'),
             Prior('export_share', 'Goods exports as a share of GDP where WDI has no merchandise exports', 0.22, 0.15, 0.30, 'share', 'model', 'low', GRAVITY),
-            Prior('product_share', f'Share of the bilateral goods flow that is {label}', share, slo, shi, 'share', 'model', 'low',
-                  'analyst prior; UN Comtrade HS-level flows not yet ingested'),
+            Prior('product_share', f'Share of the bilateral goods flow that is {label}', share, slo, shi, 'share', 'model', 'low', src, tier),
             Prior('passthrough', 'Share of the tariff passed through to importer prices', 0.6, 0.3, 0.9, 'share', 'model', 'low',
                   'Amiti, Redding & Weinstein (2019): near-complete pass-through of 2018 US tariffs'),
             Prior('elasticity', f'Import demand elasticity for {label}', el, elo, ehi, '', 'model', 'low', ELASTICITY),

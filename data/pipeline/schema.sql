@@ -94,6 +94,17 @@ CREATE TABLE city_populations (
   confidence VARCHAR NOT NULL CHECK (confidence IN ('high', 'medium', 'low'))
 );
 
+CREATE TABLE product_exports (
+  iso3      VARCHAR NOT NULL CHECK (regexp_full_match(iso3, '[A-Z]{3}')),
+  product   VARCHAR NOT NULL,  -- id shared with the sim trade module, e.g. electric_vehicles; 'total' is all goods
+  hs_codes  VARCHAR NOT NULL,
+  year      INTEGER NOT NULL CHECK (year BETWEEN 1960 AND 2100),
+  value_usd DOUBLE NOT NULL CHECK (value_usd >= 0),  -- exports to the world, FOB
+  source VARCHAR NOT NULL, as_of DATE NOT NULL, license VARCHAR NOT NULL, retrieved TIMESTAMP NOT NULL,
+  confidence VARCHAR NOT NULL CHECK (confidence IN ('high', 'medium', 'low')),
+  PRIMARY KEY (iso3, product, year)
+);
+
 CREATE TABLE companies (
   id              VARCHAR PRIMARY KEY CHECK (regexp_full_match(id, '[a-z0-9-]+')),
   qid             VARCHAR NOT NULL UNIQUE,

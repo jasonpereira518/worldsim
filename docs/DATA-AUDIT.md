@@ -18,7 +18,7 @@ Tiers used below:
 
 | | Verified (G, P) | Fit or Partial | Guess | Total |
 |---|---|---|---|---|
-| Datasets | 5 | – | 5 | 10 |
+| Datasets | 6 | – | 5 | 11 |
 | Model priors | 9 | 6 | 47 | 62 |
 | Model constants | 2 | – | 4 | 6 |
 | Analogs (past events) | 17 | – | 2 | 19 |
@@ -30,6 +30,7 @@ Three quarters of the model priors are guesses. Most carry wide ranges and low c
 | Dataset | Publisher | Tier | Used for | Note |
 |---|---|---|---|---|
 | World Development Indicators | World Bank | G | Population, 5-year age bands, GDP per capita, Gini, internet use, hospital beds, physicians, merchandise exports (WTO data) | |
+| UN Comtrade, exports by product (2023) | UN Statistics Division | G | Each exporter's product mix (EVs, steel and aluminum, solar panels, semiconductors, motor vehicles, electronics, agriculture) as a share of its goods exports; 167 reporters | Exports to the world, not bilateral: the trade module applies the exporter's mix to each partner |
 | Country classification | World Bank | G | Income group, region | |
 | EDGAR XBRL company facts | U.S. SEC | G | Company financials, supplier revenue shares | |
 | Legal Entity Identifiers | GLEIF | G | Company legal identity, headquarters | GLEIF is overseen by a committee of public regulators (FSB / G20 mandate) |
@@ -82,15 +83,15 @@ Three quarters of the model priors are guesses. Most carry wide ranges and low c
 | `restore_days`, `return_days`, `aid_days`, `report_days` | Guess | Analyst priors |
 | Relief policy range | Guess | Cites UN INSARAG (G) timelines in general terms; values are ours |
 
-### Trade (10 model priors: 2 verified, 1 partial, 7 guesses)
+### Trade (10 model priors: 2 verified, 2 partial, 6 guesses)
 
 | Prior | Tier | Source or reason |
 |---|---|---|
 | `passthrough` | P | Amiti, Redding & Weinstein (2019) |
 | `elasticity` | P | Broda & Weinstein (2006); Imbs & Mejean (2015) |
 | `export_share` | Partial | Fallback only: each exporter's goods exports are WDI merchandise exports (WTO data, G) for 206 of 226 countries; the 0.22 share of GDP covers the rest |
-| `product_share` | Guess | No bilateral product data |
-| `adjust_weeks`, `diversion`, `multiplier` | Guess | Analyst priors |
+| `product_share` | Partial | Centered on the exporter's UN Comtrade share of goods exports for the product (G); the half-to-double range for the mix to a specific partner is ours. The analyst prior remains only for products or exporters with no Comtrade data |
+| `adjust_weeks`, `diversion`, `multiplier` | Guess | Analyst priors. `multiplier` should become OECD TiVA's domestic value-added share of gross exports; on 2026-12-11 the OECD data API returned server errors for every TiVA query and the bulk file refused scripted downloads |
 | `retaliation_prob`, `retaliation_week`, `retaliation_share` | Guess | Analyst priors (the 2018–2019 rounds inform them only loosely) |
 
 ### Generic fallback (5 model priors: all guesses)
@@ -131,8 +132,8 @@ Two are guesses, labeled "unverified estimate" in their names and sources wherev
 3. ~~**Epidemiology fatality curve.**~~ Done 2026-11-24: Verity et al. (2020) by decade, weighted by WDI age bands.
 4. ~~**Quick verified swaps.**~~ Done 2026-11-24: WDI merchandise exports per country; Allen, Wald & Worden (2012) intensity with θ refit to 13.2 (13.4 after the UN city populations) (deaths: five of six within 4×, Gorkha 25×; scale reach 8/11, down from 10/11).
 5. **Trade inputs:**
-   - `product_share`: UN Comtrade (UN Statistics Division).
-   - `multiplier`: OECD Trade in Value Added.
+   - ~~`product_share`~~ Done 2026-12-11: UN Comtrade product mix per exporter (bilateral flows not yet ingested).
+   - `multiplier`: OECD Trade in Value Added, blocked (API errors, bulk file 403). Retry later or ask icio-tiva.contact@oecd.org.
 6. **Travel:** UN Tourism international arrivals in place of the uncalibrated `travel_rate`.
 7. **Policy timing:** fit lockdown and border-closure thresholds and lags to the OxCGRT data rather than citing it.
 8. ~~**Analogs.**~~ Done 2026-12-09: the IDC and Lloyd's List estimates are labeled unverified; no official figure exists to replace either.
